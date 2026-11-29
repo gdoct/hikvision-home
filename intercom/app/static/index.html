@@ -134,17 +134,21 @@
   .cells.filled { grid-template-columns: 1fr; grid-template-rows: 1fr; }
   .cells.filled .placeholder { display: none; }
   .cell.placeholder { cursor: default; background: transparent; border-style: dashed; }
-  /* Taller than wide (a phone upright): a 2x2 grid makes every picture
-     tiny, and rows stretched to the screen's height letterbox them. So: one
-     column, each cell full width at its own video's shape (--ar, set once
-     the stream reports its size), no placeholder. If they do not all fit,
-     the column scrolls; the gate button stays put. Wide screens keep 2x2. */
+  /* Taller than wide (a phone or tablet upright): rows stretched to the
+     screen's height letterbox every picture. Size each cell to its own video
+     instead (--ar, set once the stream reports its size) and let the grid
+     sit at the top. max-content rows and min-height: auto keep a row from
+     shrinking below its cell when the grid is taller than the screen —
+     it scrolls instead of letting cells overlap. Wide screens keep the
+     stretched rows. */
   @media (max-aspect-ratio: 1/1) {
-    .cells:not(.filled) {
-      grid-template-columns: 1fr; grid-template-rows: none; grid-auto-rows: auto;
-      align-content: start; overflow-y: auto;
-    }
-    .cells:not(.filled) .cell { aspect-ratio: var(--ar, 16 / 9); }
+    .cells:not(.filled) { grid-template-rows: none; grid-auto-rows: max-content; align-content: start; overflow-y: auto; }
+    .cells:not(.filled) .cell { aspect-ratio: var(--ar, 16 / 9); min-height: auto; }
+  }
+  /* A phone upright: 2x2 makes every picture tiny, so one full-width
+     column, without the placeholder. Tablets keep 2x2. */
+  @media (max-aspect-ratio: 1/1) and (max-width: 700px) {
+    .cells:not(.filled) { grid-template-columns: 1fr; }
     .cells .placeholder { display: none; }
   }
   .cell.placeholder .code { color: var(--color-text-faint); }
@@ -564,8 +568,9 @@
   // whole screen and the gate button floats over it. Swiping sideways
   // steps through the cameras (also in portrait, when one is filled).
   // ------------------------------------------------------------------ //
-  const landscape = window.matchMedia(
-    '(orientation: landscape) and (pointer: coarse), (orientation: landscape) and (max-height: 540px)');
+  // Phones only: a phone on its side is under ~540px tall. A tablet on its
+  // side has room for the grid, so it gets the same layout as a desktop.
+  const landscape = window.matchMedia('(orientation: landscape) and (max-height: 540px)');
   let immersive = false, gridBehind = false;
 
   function setImmersive(on) {
