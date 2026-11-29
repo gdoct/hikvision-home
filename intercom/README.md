@@ -274,6 +274,10 @@ reports right before it.
    tracked object is activity: a person, a car, a dog.
 3. After `GATE_AUTOCLOSE_QUIET_SECONDS` (60) without activity, and with the
    gate still reported open: pulse, then wait for the camera to see it closed.
+4. Not closed a minute later (the photocell saw something Frigate did not,
+   and the gate went back open): back to 2, and another quiet minute before
+   the next pulse. After three closes that did not take it gives up and
+   leaves the gate open.
 
 The page shows where a session is ("No activity — the gate closes in 42 s")
 and the button turns into "Cancel automatic closing".
@@ -284,6 +288,9 @@ and the button turns into "Cancel automatic closing".
   (120), then no longer, so a car parked in view does not keep the gate open.
   A car that stands still *in the gateway* for longer than that plus the quiet
   minute is no longer seen as activity.
+- Watch the cameras that see what the photocell sees. A camera that tracks
+  only people does not see a car leaving; add the one that does to
+  `GATE_ACTIVITY_CAMERAS`.
 - Any other pulse (the first button, a QR code) ends the session, and so does
   the gate being reported closed: someone took over.
 - Never quiet for `GATE_AUTOCLOSE_MAX_SECONDS` (30 minutes): it gives up and

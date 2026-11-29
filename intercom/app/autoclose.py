@@ -5,6 +5,8 @@ The second button on the page starts a session:
 
     pulse (open) ─▶ wait for "open" ─▶ watch for activity ─▶ quiet for a
     minute ─▶ pulse (close) ─▶ wait for "closed"
+                  ▲                                 │ not closed
+                  └──────── another quiet minute ◀──┘ (up to CLOSE_TRIES)
 
 Two things this app cannot do by itself, and where it gets them:
 
@@ -29,6 +31,11 @@ The rules, all of them leaning towards leaving the gate alone:
   * Any other pulse — the button, a QR code — ends the session. Someone took
     over, and a second pulse on a moving gate would stop it half-way.
   * The gate reported closed ends the session: somebody closed it.
+  * A close the camera does not confirm within CLOSE_TIMEOUT — usually the
+    photocell saw something Frigate did not and sent the gate back open —
+    is tried again after another quiet minute, CLOSE_TRIES times in all.
+    By then the gate has long stopped moving, so the retry pulse is a close
+    and not a stop half-way.
   * A session that never gets its quiet minute gives up after
     GATE_AUTOCLOSE_MAX_SECONDS and leaves the gate open.
   * A session lives in memory. Restarting the app forgets it, gate open.
@@ -68,8 +75,11 @@ PARKED_SECONDS = float(os.environ.get("GATE_AUTOCLOSE_PARKED_SECONDS") or 120)
 MAX_SECONDS = float(os.environ.get("GATE_AUTOCLOSE_MAX_SECONDS") or 1800)
 # How long the camera gets to see the gate start opening, and finish closing.
 OPEN_TIMEOUT = 60.0
-CLOSE_TIMEOUT = 120.0
+CLOSE_TIMEOUT = 60.0  # closing takes ~25 s
+# Device errors in a row before giving up on the close pulse.
 CLOSE_ATTEMPTS = 3
+# Close pulses the camera did not confirm before giving up, gate left open.
+CLOSE_TRIES = 3
 # Frigate repeats a tracked object at least once a minute; one it has said
 # nothing about for this long is presumed gone (a missed 'end').
 STALE_SECONDS = 180.0
@@ -154,6 +164,7 @@ class AutoClose:
         self.last: dict[str, Any] | None = None  # how the previous session ended
         self._quiet_since: float | None = None   # monotonic; None = not quiet
         self._hold: str | None = None            # why the quiet minute is not running
+        self.close_tries = 0                     # close pulses sent this session
         self._session: asyncio.Task | None = None
         self._mqtt: asyncio.Task | None = None
 
@@ -174,6 +185,9 @@ class AutoClose:
             "hold": self._hold if self.phase == "monitoring" else None,  # activity | no_view | None
             "closes_in": closes_in,
             "quiet_seconds": QUIET_SECONDS,
+            # > 0 while monitoring: an earlier close did not take, this is a retry.
+            "close_tries": self.close_tries,
+            "max_close_tries": CLOSE_TRIES,
             # `age` rather than a timestamp: the page's clock is not ours.
             "last": {**self.last, "age": round(time.time() - self.last["at"], 1)} if self.last else None,
             "activity_connected": self.activity.connected,
@@ -203,6 +217,7 @@ class AutoClose:
         self.started = time.time()
         self.last = None
         self._quiet_since, self._hold = None, None
+        self.close_tries = 0
         self._session = asyncio.create_task(self._run(), name="autoclose-session")
 
     def cancel(self, reason: str) -> bool:
@@ -249,12 +264,36 @@ class AutoClose:
                 await asyncio.sleep(1.0)
             self.phase = "monitoring"
 
+        while True:
+            outcome = await self._quiet_then_pulse(deadline)
+            if outcome is not None:
+                return outcome
+            self.close_tries += 1
+            self.phase = "closing"
+            closed_by = time.monotonic() + CLOSE_TIMEOUT
+            while self.gate_state.status()["state"] != "closed":
+                if time.monotonic() > closed_by:
+                    break
+                await asyncio.sleep(1.0)
+            else:
+                return "closed", None
+            if self.close_tries >= CLOSE_TRIES:
+                return "close_unconfirmed", None
+            log.info("gate not closed after close %d of %d; waiting for another quiet minute",
+                     self.close_tries, CLOSE_TRIES)
+            self.phase = "monitoring"
+
+    async def _quiet_then_pulse(self, deadline: float) -> tuple[str, str | None] | None:
+        """Wait for a quiet minute with the gate open, then pulse. None when
+        the pulse went out, else how the session ends."""
+        self._quiet_since, self._hold = None, None
         failures = 0
         while True:
             now = time.monotonic()
             state = self.gate_state.status()["state"]
             if state == "closed":
-                return "closed_by_other", None
+                # After a close of ours that the camera saw late, it is ours.
+                return ("closed", None) if self.close_tries else ("closed_by_other", None)
             if now > deadline:
                 return "gave_up", None
 
@@ -270,21 +309,13 @@ class AutoClose:
                     assert self.pulse is not None
                     result = await self.pulse("auto_close")
                     if result == "opened":
-                        break
+                        return None
                     if result in ("device_unreachable", "device_error"):
                         failures += 1
                         if failures >= CLOSE_ATTEMPTS:
                             return "close_failed", result
                     # cooldown or rate limit: the next round tries again
             await asyncio.sleep(1.0)
-
-        self.phase = "closing"
-        closed_by = time.monotonic() + CLOSE_TIMEOUT
-        while self.gate_state.status()["state"] != "closed":
-            if time.monotonic() > closed_by:
-                return "close_unconfirmed", None
-            await asyncio.sleep(1.0)
-        return "closed", None
 
     # ------------------------------------------------------------------- MQTT
 

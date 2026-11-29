@@ -378,6 +378,7 @@
       autoNoView: 'Automatic closing is waiting: the gate cannot be watched right now',
       autoClosesIn: (n) => `No activity — the gate closes in ${n} s`,
       autoClosing: 'Closing the gate automatically…',
+      autoRetryIn: (n) => `The gate did not close — trying again in ${n} s if it stays quiet`,
       autoEnded: {
         closed: 'The gate was closed automatically',
         closed_by_other: 'Automatic closing stopped: the gate is already closed',
@@ -385,7 +386,7 @@
         did_not_open: 'Automatic closing stopped: the camera did not see the gate open',
         gave_up: 'Automatic closing gave up: it never got quiet — the gate is still open',
         close_failed: 'Automatic closing failed: the intercom is not answering — the gate is still open',
-        close_unconfirmed: 'Closing signal sent, but the camera does not see the gate closed — check the video',
+        close_unconfirmed: 'Gave up: the gate did not close after several tries — it is still open, check the video',
         error: 'Automatic closing stopped on an error — the gate may still be open',
       },
       autoNeedsState: 'Automatic closing is not possible: the gate position is unknown.',
@@ -425,6 +426,7 @@
       autoNoView: 'Slim sluiten wacht: het hek is nu niet te volgen',
       autoClosesIn: (n) => `Geen activiteit — het hek sluit over ${n} s`,
       autoClosing: 'Het hek wordt zometeen slim gesloten…',
+      autoRetryIn: (n) => `Het hek ging niet dicht — nieuwe poging over ${n} s als het rustig blijft`,
       autoEnded: {
         closed: 'Het hek is slim gesloten',
         closed_by_other: 'Slim sluiten gestopt: het hek is al dicht',
@@ -432,7 +434,7 @@
         did_not_open: 'Slim sluiten gestopt: de camera zag het hek niet opengaan',
         gave_up: 'Slim sluiten opgegeven: het werd niet rustig — het hek staat nog open',
         close_failed: 'Slim sluiten mislukt: de intercom reageert niet — het hek staat nog open',
-        close_unconfirmed: 'Sluitsignaal verstuurd, maar de camera ziet het hek niet dicht — kijk op het beeld',
+        close_unconfirmed: 'Slim sluiten opgegeven: het hek ging na een paar pogingen niet dicht — het staat nog open, kijk op het beeld',
         error: 'Slim sluiten is gestopt door een fout — het hek staat mogelijk nog open',
       },
       autoNeedsState: 'Slim sluiten kan niet: de stand van het hek is onbekend.',
@@ -772,7 +774,7 @@
     else if (on && auto.phase === 'closing') text = T.autoClosing;
     else if (on && auto.phase === 'monitoring') {
       text = auto.hold === 'activity' ? T.autoActivity : auto.hold === 'no_view' ? T.autoNoView
-        : T.autoClosesIn(Math.ceil(auto.closes_in ?? auto.quiet_seconds));
+        : (auto.close_tries ? T.autoRetryIn : T.autoClosesIn)(Math.ceil(auto.closes_in ?? auto.quiet_seconds));
     } else if (on && auto.last && auto.last.age < 120) {
       const o = auto.last.outcome;
       text = T.autoEnded[o] || o;
