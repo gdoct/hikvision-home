@@ -134,6 +134,14 @@
   .cells.filled { grid-template-columns: 1fr; grid-template-rows: 1fr; }
   .cells.filled .placeholder { display: none; }
   .cell.placeholder { cursor: default; background: transparent; border-style: dashed; }
+  /* Taller than wide (a phone upright): rows stretched to the screen's
+     height leave each picture letterboxed in a tall box. Size every cell to
+     its own video instead (--ar, set once the stream reports its size) and
+     let the grid sit at the top. Wide screens keep the stretched rows. */
+  @media (max-aspect-ratio: 1/1) {
+    .cells:not(.filled) { grid-template-rows: none; grid-auto-rows: auto; align-content: start; }
+    .cells:not(.filled) .cell { aspect-ratio: var(--ar, 16 / 9); }
+  }
   .cell.placeholder .code { color: var(--color-text-faint); }
   .cells.filled .cell:not(.active) { display: none; }
   body.immersive .placeholder { display: none; }
@@ -463,7 +471,7 @@
     constructor(src, video, onState) { this.src = src; this.host = video.parentElement; this.onState = onState; this.img = null; this.timer = null; video.remove(); }
     start() {
       const img = document.createElement('img'); img.className = 'mjpeg'; img.alt = T.liveView;
-      img.onload = () => this.onState('live', T.live, '');
+      img.onload = () => { this.onState('live', T.live, ''); setAspect(this.host, img.naturalWidth, img.naturalHeight); };
       img.onerror = () => { this.onState('down', T.streamDown, T.whyLoadFailed); this.timer = setTimeout(() => this.start(), 3000); };
       this.onState('connecting', T.connecting, T.whyWaiting);
       img.src = `/api/stream/mjpeg?src=${encodeURIComponent(this.src)}&t=${Date.now()}`;
@@ -491,6 +499,8 @@
       <div class="code">CAM ${String(index + 1).padStart(2, '0')}</div>
       <div class="overlay"><div class="kicker">${T.connecting}</div><div class="mono"></div></div>`;
     const video = el.querySelector('video');
+    video.addEventListener('loadedmetadata', () => setAspect(el, video.videoWidth, video.videoHeight));
+    video.addEventListener('resize', () => setAspect(el, video.videoWidth, video.videoHeight));
     const entry = { cam, el, video, stream: null, state: 'connecting' };
     const onState = (state, text, why) => {
       entry.state = state; el.dataset.state = state;
@@ -509,6 +519,9 @@
     cells.set(cam.id, entry);
     return el;
   }
+
+  // The cell's shape follows its camera; see the max-aspect-ratio rule in CSS.
+  function setAspect(el, w, h) { if (w > 0 && h > 0) el.style.setProperty('--ar', `${w} / ${h}`); }
 
   function visibleIds() { return filled ? [filled] : cameras.map((c) => c.id); }
   function syncStreams() {
