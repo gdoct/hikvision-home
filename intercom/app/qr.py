@@ -27,6 +27,10 @@ Scanning is driven by Frigate, over MQTT:
     without the event stream there is no way to know when the person left.
   * The gate button does not depend on any of this.
 
+Either way the person at the gate hears the verdict: a rising chime for a code
+gatekeys accepted, a low double beep for one it refused. app/sound.py plays
+those on the intercom's own speaker.
+
 Decoded codes are written as JSON lines to QR_LOG_PATH and to stdout.
 """
 
@@ -102,6 +106,9 @@ class QrScanner:
         self.frame_size: str | None = None
         # Set by main.py; called when gatekeys accepts a code.
         self.open_gate = None
+        # Set by main.py; plays a short tone on the intercom's speaker so the
+        # person at the gate knows their code was read and what it was worth.
+        self.play_cue = None
         self.last_verdict: str | None = None
         self._debug_seq = 0
         self._debug_last = 0.0
@@ -331,6 +338,11 @@ class QrScanner:
                 # log rather than failing open.
                 verdict = {"valid": False, "reason": f"gatekeys unreachable: {exc.__class__.__name__}"}
                 log.warning("gatekeys verify failed: %s", exc)
+
+        # Answer the person at the gate first. A refused code otherwise looks
+        # exactly like one that was never read, and opening takes a moment.
+        if self.play_cue is not None:
+            self.play_cue("success" if verdict.get("valid") else "error")
 
         if verdict.get("valid"):
             if QR_ACTION == "open" and self.open_gate is not None:

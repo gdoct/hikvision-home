@@ -191,6 +191,9 @@
 
   .statusline { padding: 0 16px calc(var(--safe-bottom) + 22px); display: grid; gap: 2px; }
   .statusline .detail { color: var(--color-text-faint); min-height: 15px; }
+  .statusline .gatestate { color: var(--color-text-faint); }
+  .statusline .gatestate[data-state="open"] { color: var(--color-accent-400); }
+  .statusline .gatestate[data-state="closed"] { color: var(--color-text); }
   .statusline .detail[data-kind="error"] { color: var(--color-alert); }
   .statusline .detail[data-kind="ok"] { color: var(--color-accent-400); }
 
@@ -261,6 +264,7 @@
     </button>
   </div>
   <div class="statusline">
+    <div class="mono gatestate hidden" id="gatestate" aria-live="polite"></div>
     <div class="mono" id="statusline">GATE — READY · HOLD TO OPEN</div>
     <div class="mono detail" id="detail" aria-live="polite"></div>
   </div>
@@ -271,7 +275,7 @@
   const $ = (id) => document.getElementById(id);
   const live = $('live'), liveText = $('live-text');
   const cellsEl = $('cells'), pager = $('pager'), viewToggle = $('view-toggle'), titleEl = $('title');
-  const gate = $('gate'), gateLabel = $('gate-label'), statusline = $('statusline'), detail = $('detail');
+  const gate = $('gate'), gateLabel = $('gate-label'), statusline = $('statusline'), detail = $('detail'), gateStateEl = $('gatestate');
 
   // ------------------------------------------------------------------ //
   // Stream players. MSE over WebSocket speaking go2rtc's protocol via the
@@ -532,6 +536,45 @@
     gate.dataset.state = state; gate.style.setProperty('--p', '0');
     if (label !== undefined) gateLabel.textContent = label;
   }
+  // ------------------------------------------------------------------ //
+  // Gate state: open or closed as seen by a camera (Frigate classifier),
+  // never by this app. Shown only when the server knows it; when it does not,
+  // the line says so rather than showing a remembered value.
+  // ------------------------------------------------------------------ //
+  let gateState = 'unknown', gateStateEnabled = false;
+  const idleLabel = () => (gateState === 'open' ? 'Close gate' : 'Open gate');
+  const idleHint = () => (gateState === 'open' ? 'HOLD TO CLOSE' : 'HOLD TO OPEN');
+  function sinceText(epoch) {
+    if (!epoch) return '';
+    const d = new Date(epoch * 1000), now = new Date();
+    const hm = d.toTimeString().slice(0, 5);
+    if (d.toDateString() === now.toDateString()) return ` · SINCE ${hm}`;
+    return ` · SINCE ${d.toLocaleDateString(undefined, { weekday: 'short' }).toUpperCase()} ${hm}`;
+  }
+  function renderGateState(s) {
+    gateStateEnabled = !!(s && s.enabled);
+    gateState = gateStateEnabled ? s.state : 'unknown';
+    gateStateEl.classList.toggle('hidden', !gateStateEnabled);
+    gateStateEl.dataset.state = gateState;
+    if (gateStateEnabled) {
+      gateStateEl.textContent = gateState === 'unknown'
+        ? `GATE POSITION UNKNOWN${s.reason ? ' · ' + s.reason.toUpperCase() : ''}`
+        : `GATE IS ${gateState.toUpperCase()}${sinceText(s.since)} · PER CAMERA`;
+    }
+    if (gate.dataset.state === 'idle') {
+      gateLabel.textContent = idleLabel();
+      gate.setAttribute('aria-label', `Hold to ${gateState === 'open' ? 'close' : 'open'} the gate`);
+      if (/READY · HOLD TO /.test(statusline.textContent)) setStatus('READY', idleHint());
+    }
+  }
+  async function pollGateState() {
+    if (document.visibilityState !== 'visible') return;
+    try {
+      const r = await fetch('/api/gate/state', { cache: 'no-store' });
+      renderGateState(await r.json());
+    } catch (_) { renderGateState({ enabled: gateStateEnabled, state: 'unknown', reason: 'app unreachable' }); }
+  }
+
   function setStatus(status, meta) { statusline.textContent = `GATE — ${status}${meta ? ' · ' + meta : ''}`; }
   function setDetail(kind, text) { detail.dataset.kind = kind || ''; detail.textContent = text || ''; }
 
@@ -553,7 +596,7 @@
   function cancelHold() {
     if (gate.dataset.state !== 'holding') return;
     cancelAnimationFrame(holdRaf);
-    setGate('idle', 'Open gate'); setStatus('READY', 'HOLD TO OPEN');
+    setGate('idle', idleLabel()); setStatus('READY', idleHint());
   }
   gate.addEventListener('pointerdown', beginHold);
   gate.addEventListener('pointerup', cancelHold);
@@ -578,7 +621,7 @@
       // gate controller steps open → stop → close on each pulse. The gate's
       // position cannot be read, so say what was done, never where it is.
       setGate('sent', 'Signal sent'); setStatus('SIGNAL SENT', clock());
-      setDetail('ok', 'RELAY PULSED. GATE POSITION IS NOT KNOWN — CHECK THE VIDEO.');
+      setDetail('ok', gateStateEnabled ? 'RELAY PULSED. THE POSITION ABOVE FOLLOWS ONCE THE CAMERA SEES IT — CHECK THE VIDEO.' : 'RELAY PULSED. GATE POSITION IS NOT KNOWN — CHECK THE VIDEO.');
       if (navigator.vibrate) navigator.vibrate([40, 60, 40]);
       startCooldown(data.cooldown || 5, 'sent'); return;
     }
@@ -611,7 +654,7 @@
       const left = Math.max(0, (until - Date.now()) / 1000);
       if (left <= 0) {
         clearInterval(cooldownTimer); busy = false;
-        setGate('idle', 'Open gate'); setStatus('READY', 'HOLD TO OPEN');
+        setGate('idle', idleLabel()); setStatus('READY', idleHint());
         return;
       }
       if (keep === 'cooldown') { setGate('cooldown', `Wait ${Math.ceil(left)}s`); }
@@ -635,10 +678,11 @@
     setImmersive(landscape.matches);
     landscape.addEventListener('change', (e) => setImmersive(e.matches));
     pollStatus(); setInterval(pollStatus, 10000);
+    if (cameras.some((c) => c.gate)) { pollGateState(); setInterval(pollGateState, 3000); }
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState !== 'visible') return;
       for (const e of cells.values()) if (e.running) { e.stream.stop(); e.stream.start(); }
-      pollStatus();
+      pollStatus(); pollGateState();
     });
   }
   init();

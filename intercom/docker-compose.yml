@@ -90,6 +90,9 @@ services:
       MQTT_USER: ${MQTT_USER:-}
       MQTT_PASSWORD: ${MQTT_PASSWORD:-}
       QR_FRIGATE_CAMERA: ${QR_FRIGATE_CAMERA:-gate}
+      # Gate open/closed, as published by a Frigate state classifier
+      # (app/gatestate.py). Display only. Empty = the page shows no position.
+      GATE_STATE_TOPIC: ${GATE_STATE_TOPIC:-}
       QR_SCAN_FPS: ${QR_SCAN_FPS:-8}
       QR_LINGER_SECONDS: ${QR_LINGER_SECONDS:-90}
       # A tracked person Frigate has said nothing about for this long is
@@ -107,6 +110,11 @@ services:
       GATEKEYS_URL: ${GATEKEYS_URL:-}
       GATEKEYS_TOKEN: ${GATEKEYS_TOKEN:-}
       QR_ACTION: ${QR_ACTION:-open}
+      # Feedback tones on the intercom's own speaker (app/sound.py): a rising
+      # chime for a code gatekeys accepted, a low double beep for one it
+      # refused. INTERCOM_SOUND=off silences them; the scanner is unaffected.
+      INTERCOM_SOUND: ${INTERCOM_SOUND:-on}
+      INTERCOM_SOUND_VOLUME: ${INTERCOM_SOUND_VOLUME:-0.7}
       # Local time in gate.log, so "ten past two" means what you think.
       TZ: ${TZ:-UTC}
     volumes:
