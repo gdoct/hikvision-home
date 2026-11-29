@@ -101,6 +101,7 @@ ones that matter now:
 | `INTERCOM_USER`, `INTERCOM_PASSWORD` | the dedicated ISAPI account |
 | `INTERCOM_DOOR_ID`, `RTSP_PATH` | what the probe told you |
 | `SITE_NAME` | what the browser tab and the phone home screen say, e.g. `Front gate` |
+| `SITE_LANG` | language of the page: `en` (default) or `nl` |
 | `PORT` | host port, default `8099` |
 | `BIND_ADDR` | the host address to publish on. If the host also has an interface on your camera network, set this to the trusted LAN address so the app never appears on the camera side |
 | `TZ` | your timezone, e.g. `Europe/Amsterdam`, so the gate log reads correctly |

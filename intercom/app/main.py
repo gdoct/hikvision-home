@@ -54,6 +54,12 @@ GO2RTC_WS_URL = GO2RTC_URL.replace("http://", "ws://", 1).replace("https://", "w
 GATE_LOG_PATH = Path(_env("GATE_LOG_PATH", "/data/gate.log"))
 # Name shown in the browser tab, on the home screen and in the manifest.
 SITE_NAME = os.environ.get("SITE_NAME") or "Gate"
+# Language of the page: "en" or "nl". The strings live in app/static/index.html.
+SITE_LANGS = {"en": "Intercom camera view and gate opener", "nl": "Intercombeeld en hekopener"}
+SITE_LANG = (os.environ.get("SITE_LANG") or "en").strip().lower()
+if SITE_LANG not in SITE_LANGS:
+    log.warning("SITE_LANG=%s is not one of %s; using en", SITE_LANG, ", ".join(SITE_LANGS))
+    SITE_LANG = "en"
 
 # Rate limits, server-side. Cooldown already stops double taps; these stop
 # someone (or something) hammering the device.
@@ -63,11 +69,11 @@ RATE_LIMIT_GLOBAL = (20, 60.0)    # 20 attempts per minute in total
 # Cameras this app knows about. Slot 1 is the intercom: always present, and
 # the only one with a gate. Slots 2..MAX_CAMERAS are optional and come from
 # CAMERA<n>_HOST in .env — a slot with no host is simply not there, so the
-# page shows one, two or three cells without any other change.
+# page shows one to four cells without any other change.
 #
 # Raising MAX_CAMERAS needs three matching edits, all marked "camera slots":
 # here, a stream block in go2rtc.yaml and the CAMERA<n>_* lines in
-# docker-compose.yml. The grid in app/static/index.html lays out up to three.
+# docker-compose.yml. The grid in app/static/index.html lays out up to four (2x2).
 MAX_CAMERAS = int(os.environ.get("MAX_CAMERAS") or 3)
 
 CAMERAS: list[dict[str, Any]] = [
@@ -176,7 +182,7 @@ async def append_gate_log(entry: dict[str, Any]) -> None:
 
 @app.get("/")
 async def index() -> HTMLResponse:
-    """The page, with SITE_NAME substituted into the title.
+    """The page, with SITE_NAME in the title and SITE_LANG on <html lang>.
 
     The name has to be in the HTML rather than set by script: iOS reads
     <title> and apple-mobile-web-app-title when the page is added to the home
@@ -184,7 +190,7 @@ async def index() -> HTMLResponse:
     """
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
     return HTMLResponse(
-        html.replace("__SITE_NAME__", html_escape(SITE_NAME)),
+        html.replace("__SITE_NAME__", html_escape(SITE_NAME)).replace("__SITE_LANG__", SITE_LANG),
         headers={"Cache-Control": "no-store"},
     )
 
@@ -200,6 +206,8 @@ async def manifest() -> JSONResponse:
     template = json.loads((STATIC_DIR / "manifest.webmanifest").read_text(encoding="utf-8"))
     template["name"] = SITE_NAME
     template["short_name"] = SITE_NAME[:12]
+    template["lang"] = SITE_LANG
+    template["description"] = SITE_LANGS[SITE_LANG]
     return JSONResponse(
         template,
         media_type="application/manifest+json",

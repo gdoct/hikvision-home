@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="__SITE_LANG__">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
@@ -128,9 +128,15 @@
     display: grid; gap: 8px; grid-auto-rows: 1fr;
   }
   .cells[data-count="2"] { grid-template-rows: 1.25fr 1fr; }
-  .cells[data-count="3"] { grid-template-rows: 1.25fr 1fr 1fr; }
-  .cells.filled { grid-template-rows: 1fr; }
+  /* Three or four cameras: 2x2, intercom top left. With three, the fourth
+     slot is an empty placeholder so the grid keeps its shape. */
+  .cells[data-count="4"] { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+  .cells.filled { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+  .cells.filled .placeholder { display: none; }
+  .cell.placeholder { cursor: default; background: transparent; border-style: dashed; }
+  .cell.placeholder .code { color: var(--color-text-faint); }
   .cells.filled .cell:not(.active) { display: none; }
+  body.immersive .placeholder { display: none; }
   .cells.filled { touch-action: pan-y pinch-zoom; }   /* sideways swipes are ours */
   .cell {
     position: relative; min-height: 0; margin: 0;
@@ -278,6 +284,70 @@
   const gate = $('gate'), gateLabel = $('gate-label'), statusline = $('statusline'), detail = $('detail'), gateStateEl = $('gatestate');
 
   // ------------------------------------------------------------------ //
+  // Strings. The server sets <html lang> from SITE_LANG (en | nl).
+  // Functions take the value they interpolate. Status texts are upper case
+  // on purpose: they render in the mono status line as written.
+  // ------------------------------------------------------------------ //
+  const STRINGS = {
+    en: {
+      allCameras: 'All cameras', grid: 'Grid', back: 'Back', defaultIntercom: 'Gate intercom',
+      live: 'Live', connecting: 'Connecting', reconnecting: 'Reconnecting', streamDown: 'Stream down',
+      unsupported: 'Unsupported', liveView: 'Live view', noCamera: 'No camera',
+      whyWaiting: 'WAITING FOR THE INTERCOM STREAM', whyCannotPlay: (c) => `THIS BROWSER CANNOT PLAY ${c}`,
+      whyStreamError: 'STREAM SERVICE ERROR', whyNoVideo: 'NO VIDEO RECEIVED FOR A FEW SECONDS',
+      whyLoadFailed: 'COULD NOT LOAD THE VIDEO',
+      intercomOffline: 'Intercom offline', cameraOffline: 'Camera offline', whyNotAnswering: 'NOT ANSWERING ON THE NETWORK',
+      streamServiceDown: 'Stream service down', whyGo2rtc: 'GO2RTC IS NOT RUNNING',
+      openGate: 'Open gate', closeGate: 'Close gate', holdOpen: 'HOLD TO OPEN', holdClose: 'HOLD TO CLOSE',
+      ariaOpen: 'Hold to open the gate', ariaClose: 'Hold to close the gate',
+      since: 'SINCE', positionUnknown: 'GATE POSITION UNKNOWN', perCamera: 'PER CAMERA',
+      gateIs: { open: 'GATE IS OPEN', closed: 'GATE IS CLOSED' },
+      reasons: { 'not configured': 'NOT CONFIGURED', 'mqtt down': 'MQTT DOWN', 'frigate offline': 'FRIGATE OFFLINE',
+                 'waiting for frigate to report': 'WAITING FOR FRIGATE TO REPORT', 'app unreachable': 'APP UNREACHABLE' },
+      gate: 'GATE', ready: 'READY', confirming: 'CONFIRMING', keepHoldingStatus: 'KEEP HOLDING', keepHolding: 'Keep holding',
+      sending: 'Sending', sendingStatus: 'SENDING', signalSent: 'Signal sent', signalSentStatus: 'SIGNAL SENT',
+      pulsedKnown: 'RELAY PULSED. THE POSITION ABOVE FOLLOWS ONCE THE CAMERA SEES IT — CHECK THE VIDEO.',
+      pulsedUnknown: 'RELAY PULSED. GATE POSITION IS NOT KNOWN — CHECK THE VIDEO.',
+      cooldown: 'COOLDOWN', justSent: 'JUST SENT', waitMoment: 'WAIT A MOMENT BEFORE TRYING AGAIN',
+      rateLimited: 'RATE LIMITED', retryIn: (n) => `RETRY IN ${n}S`, tooMany: 'TOO MANY ATTEMPTS',
+      failed: 'FAILED', failedLabel: 'Failed', intercomOfflineStatus: 'INTERCOM OFFLINE',
+      intercomNotAnswering: 'THE INTERCOM IS NOT ANSWERING. NO SIGNAL REACHED THE GATE.',
+      notSent: 'Not sent', intercomRefused: 'INTERCOM REFUSED', intercomRefusedDetail: 'THE INTERCOM REFUSED THE COMMAND',
+      appUnreachable: 'APP UNREACHABLE', unexpected: 'UNEXPECTED RESPONSE FROM THE APP', cannotReachApp: 'COULD NOT REACH THE INTERCOM APP',
+      wait: (n) => `Wait ${n}s`, readyIn: (n) => `READY IN ${n}S`,
+    },
+    nl: {
+      allCameras: 'Alle camera’s', grid: 'Overzicht', back: 'Terug', defaultIntercom: 'Intercom hek',
+      live: 'Live', connecting: 'Verbinden', reconnecting: 'Opnieuw verbinden', streamDown: 'Geen beeld',
+      unsupported: 'Niet ondersteund', liveView: 'Live beeld', noCamera: 'Geen camera',
+      whyWaiting: 'WACHTEN OP HET BEELD VAN DE INTERCOM', whyCannotPlay: (c) => `DEZE BROWSER KAN ${c} NIET AFSPELEN`,
+      whyStreamError: 'FOUT IN DE BEELDDIENST', whyNoVideo: 'AL EEN PAAR SECONDEN GEEN BEELD ONTVANGEN',
+      whyLoadFailed: 'HET BEELD KON NIET WORDEN GELADEN',
+      intercomOffline: 'Intercom offline', cameraOffline: 'Camera offline', whyNotAnswering: 'REAGEERT NIET OP HET NETWERK',
+      streamServiceDown: 'Beelddienst uit', whyGo2rtc: 'GO2RTC DRAAIT NIET',
+      openGate: 'Hek openen', closeGate: 'Hek sluiten', holdOpen: 'VASTHOUDEN OM TE OPENEN', holdClose: 'VASTHOUDEN OM TE SLUITEN',
+      ariaOpen: 'Vasthouden om het hek te openen', ariaClose: 'Vasthouden om het hek te sluiten',
+      since: 'SINDS', positionUnknown: 'STAND VAN HET HEK ONBEKEND', perCamera: 'VOLGENS CAMERA',
+      gateIs: { open: 'HEK IS OPEN', closed: 'HEK IS DICHT' },
+      reasons: { 'not configured': 'NIET INGESTELD', 'mqtt down': 'MQTT ONBEREIKBAAR', 'frigate offline': 'FRIGATE OFFLINE',
+                 'waiting for frigate to report': 'WACHTEN OP FRIGATE', 'app unreachable': 'APP ONBEREIKBAAR' },
+      gate: 'HEK', ready: 'GEREED', confirming: 'BEVESTIGEN', keepHoldingStatus: 'BLIJF VASTHOUDEN', keepHolding: 'Blijf vasthouden',
+      sending: 'Versturen', sendingStatus: 'VERSTUREN', signalSent: 'Signaal verstuurd', signalSentStatus: 'SIGNAAL VERSTUURD',
+      pulsedKnown: 'RELAIS GESCHAKELD. DE STAND HIERBOVEN VOLGT ZODRA DE CAMERA HET ZIET — KIJK OP HET BEELD.',
+      pulsedUnknown: 'RELAIS GESCHAKELD. DE STAND VAN HET HEK IS NIET BEKEND — KIJK OP HET BEELD.',
+      cooldown: 'EVEN WACHTEN', justSent: 'NET VERSTUURD', waitMoment: 'WACHT EVEN EN PROBEER HET DAN OPNIEUW',
+      rateLimited: 'TE VAAK GEPROBEERD', retryIn: (n) => `OPNIEUW OVER ${n}S`, tooMany: 'TE VEEL POGINGEN',
+      failed: 'MISLUKT', failedLabel: 'Mislukt', intercomOfflineStatus: 'INTERCOM OFFLINE',
+      intercomNotAnswering: 'DE INTERCOM REAGEERT NIET. ER IS GEEN SIGNAAL NAAR HET HEK GEGAAN.',
+      notSent: 'Niet verstuurd', intercomRefused: 'INTERCOM WEIGERT', intercomRefusedDetail: 'DE INTERCOM WEIGERDE HET COMMANDO',
+      appUnreachable: 'APP ONBEREIKBAAR', unexpected: 'ONVERWACHT ANTWOORD VAN DE APP', cannotReachApp: 'DE INTERCOM-APP IS NIET BEREIKBAAR',
+      wait: (n) => `Wacht ${n}s`, readyIn: (n) => `GEREED OVER ${n}S`,
+    },
+  };
+  const LANG = STRINGS[document.documentElement.lang] ? document.documentElement.lang : 'en';
+  const T = STRINGS[LANG];
+
+  // ------------------------------------------------------------------ //
   // Stream players. MSE over WebSocket speaking go2rtc's protocol via the
   // app proxy; MJPEG <img> for browsers without Media Source Extensions.
   // Each takes the cell's element and an onState(state, text, detail)
@@ -308,7 +378,7 @@
     connect() {
       if (this.closed) return;
       this.teardown();
-      this.onState('connecting', this.retry ? 'Reconnecting' : 'Connecting', 'WAITING FOR THE INTERCOM STREAM');
+      this.onState('connecting', this.retry ? T.reconnecting : T.connecting, T.whyWaiting);
       const ms = new MS(); this.ms = ms;
       if (window.ManagedMediaSource && ms instanceof window.ManagedMediaSource) this.video.disableRemotePlayback = true;
       this.video.src = URL.createObjectURL(ms);
@@ -326,11 +396,11 @@
               this.sb = ms.addSourceBuffer(msg.value); this.sb.mode = 'segments';
               this.sb.addEventListener('updateend', () => this.flush());
             } catch (e) {
-              this.onState('down', 'Unsupported', `THIS BROWSER CANNOT PLAY ${msg.value}`);
+              this.onState('down', T.unsupported, T.whyCannotPlay(msg.value));
               this.closed = true; this.teardown();
             }
           } else if (msg.type === 'error') {
-            this.onState('down', 'Stream down', String(msg.value || 'STREAM SERVICE ERROR').toUpperCase());
+            this.onState('down', T.streamDown, String(msg.value || T.whyStreamError).toUpperCase());
           }
           return;
         }
@@ -348,10 +418,10 @@
       if (this.closed) return;
       const v = this.video, now = Date.now();
       if (this.lastData && now - this.lastData > 5000) {
-        this.onState('down', 'Stream down', 'NO VIDEO RECEIVED FOR A FEW SECONDS');
+        this.onState('down', T.streamDown, T.whyNoVideo);
         this.scheduleReconnect(); return;
       }
-      if (v.readyState >= 3 && !v.paused && this.lastData && now - this.lastData < 3000) this.onState('live', 'Live', '');
+      if (v.readyState >= 3 && !v.paused && this.lastData && now - this.lastData < 3000) this.onState('live', T.live, '');
       try {
         const b = v.buffered;
         if (b.length) {
@@ -373,10 +443,10 @@
   class MjpegStream {
     constructor(src, video, onState) { this.src = src; this.host = video.parentElement; this.onState = onState; this.img = null; this.timer = null; video.remove(); }
     start() {
-      const img = document.createElement('img'); img.className = 'mjpeg'; img.alt = 'Live view';
-      img.onload = () => this.onState('live', 'Live', '');
-      img.onerror = () => { this.onState('down', 'Stream down', 'COULD NOT LOAD THE VIDEO'); this.timer = setTimeout(() => this.start(), 3000); };
-      this.onState('connecting', 'Connecting', 'WAITING FOR THE INTERCOM STREAM');
+      const img = document.createElement('img'); img.className = 'mjpeg'; img.alt = T.liveView;
+      img.onload = () => this.onState('live', T.live, '');
+      img.onerror = () => { this.onState('down', T.streamDown, T.whyLoadFailed); this.timer = setTimeout(() => this.start(), 3000); };
+      this.onState('connecting', T.connecting, T.whyWaiting);
       img.src = `/api/stream/mjpeg?src=${encodeURIComponent(this.src)}&t=${Date.now()}`;
       if (this.img) this.img.remove();
       this.img = img; this.host.insertBefore(img, this.host.querySelector('.name'));
@@ -388,7 +458,7 @@
   // Cameras and cells. v1 has one; the grid, tap-to-fill and Grid/Back
   // button from the design light up once more are configured.
   // ------------------------------------------------------------------ //
-  let cameras = [{ id: 'intercom', name: 'Gate intercom', gate: true }];
+  let cameras = [{ id: 'intercom', name: T.defaultIntercom, gate: true }];
   const cells = new Map();     // id -> { el, video, stream, state }
   let filled = null;           // camera id shown alone, or null for grid
 
@@ -400,14 +470,14 @@
       <video autoplay muted playsinline></video>
       <div class="name"><span class="dot"></span><span>${cam.name}</span></div>
       <div class="code">CAM ${String(index + 1).padStart(2, '0')}</div>
-      <div class="overlay"><div class="kicker">Connecting</div><div class="mono"></div></div>`;
+      <div class="overlay"><div class="kicker">${T.connecting}</div><div class="mono"></div></div>`;
     const video = el.querySelector('video');
     const entry = { cam, el, video, stream: null, state: 'connecting' };
     const onState = (state, text, why) => {
       entry.state = state; el.dataset.state = state;
       el.querySelector('.overlay .kicker').textContent = text;
       el.querySelector('.overlay .mono').textContent = why || '';
-      if (state === 'down' && why && why.startsWith('WAITING')) el.querySelector('.overlay .mono').textContent = '';
+      if (state === 'down' && why === T.whyWaiting) el.querySelector('.overlay .mono').textContent = '';
       refreshHeader();
     };
     entry.onState = onState;
@@ -426,7 +496,7 @@
     const vis = new Set(visibleIds());
     for (const [id, e] of cells) {
       if (vis.has(id) && !e.running) { e.running = true; e.stream.start(); }
-      if (!vis.has(id) && e.running) { e.running = false; e.stream.stop(); e.onState('connecting', 'Connecting', ''); }
+      if (!vis.has(id) && e.running) { e.running = false; e.stream.stop(); e.onState('connecting', T.connecting, ''); }
     }
   }
   function fill(id) {
@@ -441,14 +511,14 @@
   function refreshHeader() {
     const single = cameras.length === 1;
     const focus = filled ? cells.get(filled) : (single ? cells.get(cameras[0].id) : null);
-    titleEl.textContent = focus ? focus.cam.name : 'All cameras';
-    viewToggle.textContent = filled ? 'Back' : 'Grid';
+    titleEl.textContent = focus ? focus.cam.name : T.allCameras;
+    viewToggle.textContent = filled ? T.back : T.grid;
     viewToggle.classList.toggle('hidden', single);
     // Header live indicator summarises the visible cells.
     const states = visibleIds().map((id) => cells.get(id).state);
     const st = states.includes('down') ? 'down' : states.includes('connecting') ? 'connecting' : 'live';
     live.dataset.state = st;
-    liveText.textContent = st === 'live' ? 'Live' : st === 'down' ? 'Stream down' : 'Connecting';
+    liveText.textContent = st === 'live' ? T.live : st === 'down' ? T.streamDown : T.connecting;
   }
   viewToggle.addEventListener('click', () => fill(filled ? null : cameras[0].id));
 
@@ -519,8 +589,8 @@
         const s = await r.json();
         const e = cells.get(id);
         if (!e) return;
-        if (!s.device_reachable) e.onState('down', s.gate ? 'Intercom offline' : 'Camera offline', 'NOT ANSWERING ON THE NETWORK');
-        else if (!s.go2rtc_up) e.onState('down', 'Stream service down', 'GO2RTC IS NOT RUNNING');
+        if (!s.device_reachable) e.onState('down', s.gate ? T.intercomOffline : T.cameraOffline, T.whyNotAnswering);
+        else if (!s.go2rtc_up) e.onState('down', T.streamServiceDown, T.whyGo2rtc);
       } catch (_) {}
     }));
   }
@@ -542,14 +612,14 @@
   // the line says so rather than showing a remembered value.
   // ------------------------------------------------------------------ //
   let gateState = 'unknown', gateStateEnabled = false;
-  const idleLabel = () => (gateState === 'open' ? 'Close gate' : 'Open gate');
-  const idleHint = () => (gateState === 'open' ? 'HOLD TO CLOSE' : 'HOLD TO OPEN');
+  const idleLabel = () => (gateState === 'open' ? T.closeGate : T.openGate);
+  const idleHint = () => (gateState === 'open' ? T.holdClose : T.holdOpen);
   function sinceText(epoch) {
     if (!epoch) return '';
     const d = new Date(epoch * 1000), now = new Date();
     const hm = d.toTimeString().slice(0, 5);
-    if (d.toDateString() === now.toDateString()) return ` · SINCE ${hm}`;
-    return ` · SINCE ${d.toLocaleDateString(undefined, { weekday: 'short' }).toUpperCase()} ${hm}`;
+    if (d.toDateString() === now.toDateString()) return ` · ${T.since} ${hm}`;
+    return ` · ${T.since} ${d.toLocaleDateString(LANG, { weekday: 'short' }).toUpperCase()} ${hm}`;
   }
   function renderGateState(s) {
     gateStateEnabled = !!(s && s.enabled);
@@ -558,13 +628,13 @@
     gateStateEl.dataset.state = gateState;
     if (gateStateEnabled) {
       gateStateEl.textContent = gateState === 'unknown'
-        ? `GATE POSITION UNKNOWN${s.reason ? ' · ' + s.reason.toUpperCase() : ''}`
-        : `GATE IS ${gateState.toUpperCase()}${sinceText(s.since)} · PER CAMERA`;
+        ? `${T.positionUnknown}${s.reason ? ' · ' + (T.reasons[s.reason] || s.reason.toUpperCase()) : ''}`
+        : `${T.gateIs[gateState] || gateState.toUpperCase()}${sinceText(s.since)} · ${T.perCamera}`;
     }
     if (gate.dataset.state === 'idle') {
       gateLabel.textContent = idleLabel();
-      gate.setAttribute('aria-label', `Hold to ${gateState === 'open' ? 'close' : 'open'} the gate`);
-      if (/READY · HOLD TO /.test(statusline.textContent)) setStatus('READY', idleHint());
+      gate.setAttribute('aria-label', gateState === 'open' ? T.ariaClose : T.ariaOpen);
+      if (statusReady) setStatus(T.ready, idleHint(), true);
     }
   }
   async function pollGateState() {
@@ -575,7 +645,13 @@
     } catch (_) { renderGateState({ enabled: gateStateEnabled, state: 'unknown', reason: 'app unreachable' }); }
   }
 
-  function setStatus(status, meta) { statusline.textContent = `GATE — ${status}${meta ? ' · ' + meta : ''}`; }
+  // statusBase is the line without the cooldown countdown; statusReady says
+  // it is the idle "ready, hold to open" line, which follows the gate state.
+  let statusBase = '', statusReady = false;
+  function setStatus(status, meta, ready = false) {
+    statusBase = `${T.gate} — ${status}${meta ? ' · ' + meta : ''}`;
+    statusReady = ready; statusline.textContent = statusBase;
+  }
   function setDetail(kind, text) { detail.dataset.kind = kind || ''; detail.textContent = text || ''; }
 
   function beginHold(ev) {
@@ -583,8 +659,8 @@
     ev.preventDefault();
     gate.setPointerCapture?.(ev.pointerId);
     holdStart = performance.now();
-    setGate('holding', 'Keep holding');
-    setStatus('CONFIRMING', 'KEEP HOLDING');
+    setGate('holding', T.keepHolding);
+    setStatus(T.confirming, T.keepHoldingStatus);
     const step = (t) => {
       const p = Math.min(1, (t - holdStart) / HOLD_MS);
       gate.style.setProperty('--p', p.toFixed(3));
@@ -596,7 +672,7 @@
   function cancelHold() {
     if (gate.dataset.state !== 'holding') return;
     cancelAnimationFrame(holdRaf);
-    setGate('idle', idleLabel()); setStatus('READY', idleHint());
+    setGate('idle', idleLabel()); setStatus(T.ready, idleHint(), true);
   }
   gate.addEventListener('pointerdown', beginHold);
   gate.addEventListener('pointerup', cancelHold);
@@ -607,7 +683,7 @@
   async function fire() {
     cancelAnimationFrame(holdRaf);
     busy = true;
-    setGate('pending', 'Sending'); setStatus('SENDING', clock()); setDetail('', '');
+    setGate('pending', T.sending); setStatus(T.sendingStatus, clock()); setDetail('', '');
     if (navigator.vibrate) navigator.vibrate(30);
 
     let data = null, status = 0;
@@ -620,29 +696,29 @@
       // The intercom only pulses a relay that other openers share, and the
       // gate controller steps open → stop → close on each pulse. The gate's
       // position cannot be read, so say what was done, never where it is.
-      setGate('sent', 'Signal sent'); setStatus('SIGNAL SENT', clock());
-      setDetail('ok', gateStateEnabled ? 'RELAY PULSED. THE POSITION ABOVE FOLLOWS ONCE THE CAMERA SEES IT — CHECK THE VIDEO.' : 'RELAY PULSED. GATE POSITION IS NOT KNOWN — CHECK THE VIDEO.');
+      setGate('sent', T.signalSent); setStatus(T.signalSentStatus, clock());
+      setDetail('ok', gateStateEnabled ? T.pulsedKnown : T.pulsedUnknown);
       if (navigator.vibrate) navigator.vibrate([40, 60, 40]);
       startCooldown(data.cooldown || 5, 'sent'); return;
     }
     const reason = data && data.reason;
     if (reason === 'cooldown') {
-      setStatus('COOLDOWN', 'JUST SENT'); setDetail('', 'WAIT A MOMENT BEFORE TRYING AGAIN');
+      setStatus(T.cooldown, T.justSent); setDetail('', T.waitMoment);
       startCooldown(data.retry_after || 3, 'cooldown');
     } else if (reason === 'rate_limited') {
-      setStatus('RATE LIMITED', `RETRY IN ${Math.ceil(data.retry_after || 30)}S`); setDetail('error', 'TOO MANY ATTEMPTS');
+      setStatus(T.rateLimited, T.retryIn(Math.ceil(data.retry_after || 30))); setDetail('error', T.tooMany);
       startCooldown(data.retry_after || 30, 'cooldown');
     } else if (reason === 'device_unreachable') {
-      setGate('failed', 'Intercom offline'); setStatus('FAILED', 'INTERCOM OFFLINE');
-      setDetail('error', 'THE INTERCOM IS NOT ANSWERING. NO SIGNAL REACHED THE GATE.');
+      setGate('failed', T.intercomOffline); setStatus(T.failed, T.intercomOfflineStatus);
+      setDetail('error', T.intercomNotAnswering);
       startCooldown(data.cooldown || 5, 'failed');
     } else if (reason === 'device_error') {
-      setGate('failed', 'Not sent'); setStatus('FAILED', 'INTERCOM REFUSED');
-      setDetail('error', (data.detail || 'THE INTERCOM REFUSED THE COMMAND').toUpperCase());
+      setGate('failed', T.notSent); setStatus(T.failed, T.intercomRefused);
+      setDetail('error', (data.detail || T.intercomRefusedDetail).toUpperCase());
       startCooldown(data.cooldown || 5, 'failed');
     } else {
-      setGate('failed', 'Failed'); setStatus('FAILED', status ? `HTTP ${status}` : 'APP UNREACHABLE');
-      setDetail('error', status ? 'UNEXPECTED RESPONSE FROM THE APP' : 'COULD NOT REACH THE INTERCOM APP');
+      setGate('failed', T.failedLabel); setStatus(T.failed, status ? `HTTP ${status}` : T.appUnreachable);
+      setDetail('error', status ? T.unexpected : T.cannotReachApp);
       startCooldown(5, 'failed');
     }
   }
@@ -654,11 +730,11 @@
       const left = Math.max(0, (until - Date.now()) / 1000);
       if (left <= 0) {
         clearInterval(cooldownTimer); busy = false;
-        setGate('idle', idleLabel()); setStatus('READY', idleHint());
+        setGate('idle', idleLabel()); setStatus(T.ready, idleHint(), true);
         return;
       }
-      if (keep === 'cooldown') { setGate('cooldown', `Wait ${Math.ceil(left)}s`); }
-      else { statusline.textContent = statusline.textContent.replace(/ · READY IN \d+S$/, '') + ` · READY IN ${Math.ceil(left)}S`; }
+      if (keep === 'cooldown') { setGate('cooldown', T.wait(Math.ceil(left))); }
+      else { statusline.textContent = `${statusBase} · ${T.readyIn(Math.ceil(left))}`; }
     };
     render();
     cooldownTimer = setInterval(render, 250);
@@ -666,13 +742,26 @@
 
   // ------------------------------------------------------------------ //
   async function init() {
+    // The markup ships in English; put this language's words in before the
+    // first paint that matters.
+    liveText.textContent = T.connecting; viewToggle.textContent = T.grid;
+    titleEl.textContent = T.defaultIntercom;
+    gateLabel.textContent = T.openGate; gate.setAttribute('aria-label', T.ariaOpen);
+    setStatus(T.ready, T.holdOpen, true);
     try {
       const r = await fetch('/api/cameras', { cache: 'no-store' });
       const d = await r.json();
       if (Array.isArray(d.cameras) && d.cameras.length) cameras = d.cameras;
     } catch (_) {}
-    cellsEl.dataset.count = String(Math.min(cameras.length, 3));
+    // One camera fills the page, two stack, three or four make a 2x2 grid.
+    cellsEl.dataset.count = String(cameras.length >= 3 ? 4 : cameras.length);
     cameras.forEach((cam, i) => cellsEl.appendChild(makeCell(cam, i)));
+    for (let i = cameras.length; cameras.length >= 3 && i < 4; i += 1) {
+      const el = document.createElement('figure');
+      el.className = 'cell placeholder'; el.setAttribute('aria-hidden', 'true');
+      el.innerHTML = `<div class="code">CAM ${String(i + 1).padStart(2, '0')} · ${T.noCamera.toUpperCase()}</div>`;
+      cellsEl.appendChild(el);
+    }
     if (!cameras.some((c) => c.gate)) { gate.closest('.actions').classList.add('hidden'); }
     fill(cameras.length === 1 ? cameras[0].id : null);
     setImmersive(landscape.matches);

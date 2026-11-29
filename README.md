@@ -81,7 +81,7 @@ in front of both before you use them in earnest.
 
 **The gate page.** Live video with about one to two seconds of latency (MSE
 over WebSocket, proxied so everything is same-origin). One camera fills the
-screen; two or three arrive as a grid you can tap into. Landscape gives you
+screen; two stack, three or four arrive as a 2×2 grid you can tap into. Landscape gives you
 full-screen video with the button floating over it, and you can swipe between
 cameras. It installs to a phone home screen as a normal-looking app.
 

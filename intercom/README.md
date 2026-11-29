@@ -101,8 +101,8 @@ Slot 1 is the intercom. Slots 2 and 3 are optional extra cameras: set
 `docker compose up -d`. The login defaults to the intercom's. `CAMERA3_*`
 works the same way.
 
-With more than one camera the page shows a grid; tap a cell to fill the
-screen, and use Back to return. The gate button stays available in every view.
+With two cameras the page stacks them; with three or four it is a 2×2 grid
+(with three, the fourth slot stays empty). Tap a cell to fill the screen, and use Back to return. The gate button stays available in every view.
 They do not have to be Hikvision — anything with an RTSP URL works; see
 [../docs/CAMERAS.md](../docs/CAMERAS.md) for known paths and for how to go
 beyond three.

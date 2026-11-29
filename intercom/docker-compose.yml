@@ -75,6 +75,8 @@ services:
       GATE_LOG_PATH: /data/gate.log
       # Shown in the browser tab and on the phone's home screen.
       SITE_NAME: ${SITE_NAME:-Gate}
+      # Language of the page: en or nl.
+      SITE_LANG: ${SITE_LANG:-en}
       INTERCOM_NAME: ${INTERCOM_NAME:-Gate intercom}
       # --- camera slots ---------------------------------------------------
       MAX_CAMERAS: ${MAX_CAMERAS:-3}

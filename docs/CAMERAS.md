@@ -23,8 +23,9 @@ Slots 2 and 3 are optional. Each is defined entirely by its variables in
 
 `CAMERA3_*` works identically. Set them and `./build.sh up intercom`.
 
-With one camera the page is a single fullscreen view. With two or three it is
-a grid: tap a cell to fill the screen, Back to return, swipe sideways to step
+With one camera the page is a single fullscreen view. Two are stacked; three
+or four make a 2×2 grid, the intercom top left and, with three, an empty
+fourth slot: tap a cell to fill the screen, Back to return, swipe sideways to step
 through. The gate button stays available in every view.
 
 Camera hosts are never sent to the browser — `/api/cameras` strips them
@@ -54,9 +55,9 @@ fastest way to confirm one.
 
 ## Adding a fourth camera
 
-`MAX_CAMERAS` is the ceiling and defaults to 3, because that is what the
-page's grid is laid out for. Raising it means four edits, and the first three
-are marked `camera slots` in the files:
+`MAX_CAMERAS` is the ceiling and defaults to 3. The page's 2×2 grid already
+has room for a fourth, so raising it means three edits, all marked `camera
+slots` in the files:
 
 1. **`intercom/docker-compose.yml`** — copy the `CAMERA3_*` lines in *both*
    services (`go2rtc` and `intercom-app`) to `CAMERA4_*`, and set
@@ -64,11 +65,10 @@ are marked `camera slots` in the files:
 2. **`intercom/go2rtc.yaml`** — copy the `camera3:` stream block to
    `camera4:`.
 3. **`intercom/.env`** — add `CAMERA4_HOST` and friends, and `MAX_CAMERAS=4`.
-4. **`intercom/app/static/index.html`** — two places. The grid's
-   `.cells[data-count="N"]` rules lay out two and three cells, so add one for
-   four; and the page caps the attribute with `Math.min(cameras.length, 3)`,
-   which has to be raised to match. Without both, the fourth cell inherits the
-   layout for three and overflows.
+
+Going past four needs the page too: the grid's `.cells[data-count="N"]` rules
+in `intercom/app/static/index.html` and the line in `init()` that picks the
+count both stop at four.
 
 The backend itself needs no change: the loop in `app/main.py` reads
 `MAX_CAMERAS` and builds whatever slots have a host.

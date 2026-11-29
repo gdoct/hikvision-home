@@ -196,7 +196,7 @@ The count is dynamic, with `MAX_CAMERAS` (default 3) as the ceiling. Three
 places have to agree on the slots that exist, and each is marked `camera
 slots`: the loop in `intercom/app/main.py`, the stream blocks in
 `go2rtc.yaml`, and the environment lines in `docker-compose.yml`. The page's
-grid is laid out for up to three. See [CAMERAS.md](CAMERAS.md) for how to go
+grid is laid out for up to four (2×2). See [CAMERAS.md](CAMERAS.md) for how to go
 further.
 
 ## Failure behaviour, in one table

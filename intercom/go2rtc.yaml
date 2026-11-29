@@ -25,7 +25,7 @@ streams:
   #
   # To add a fourth camera: copy a block below, add CAMERA4_* to .env and to
   # docker-compose.yml, and set MAX_CAMERAS=4. Note that the page's grid is
-  # laid out for up to three.
+  # laid out for up to four (2x2).
   intercom:
     - "rtsp://${INTERCOM_USER}:${INTERCOM_PASSWORD}@${INTERCOM_HOST}:554${RTSP_PATH}"
     # MJPEG fallback for browsers without Media Source Extensions, and the
