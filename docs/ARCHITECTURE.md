@@ -112,7 +112,10 @@ Around that one request:
 - **`opened` means the device accepted the command and pulsed its relay** —
   nothing more. A gate controller typically steps open → stop → close on each
   pulse, and other openers share that relay, so the gate's position cannot be
-  known from here. The page never claims one; the video is the truth.
+  known from here. The app never claims one; the video is the truth. The
+  page can show a camera's opinion of it (a Frigate state classifier, see
+  `app/gatestate.py`), labelled as such, and nothing that acts on the gate
+  ever consults it.
 - **Every attempt is appended as one JSON line** to `/data/gate.log`, mirrored
   to stdout. With no authentication in front of the page, that file is the
   only way to answer "who opened the gate at ten past two".
@@ -201,7 +204,8 @@ further.
 | What breaks | What still works |
 | --- | --- |
 | `gatekeys` down | the button, the video, the log. Codes are refused |
-| MQTT broker down | everything except QR scanning |
+| MQTT broker down | everything except QR scanning and the gate-position line |
+| the intercom's speaker | everything; a code is still verified and acted on without its beep |
 | go2rtc down | the button and the log; the page says the stream is down |
 | the intercom unreachable | the page and the log; the button reports it plainly |
 | the database unwritable | nothing in `gatekeys` — it refuses rather than guesses |

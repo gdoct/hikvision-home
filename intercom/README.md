@@ -24,6 +24,8 @@ a physical gate and asks nobody who they are.
 | `go2rtc.yaml` | stream definitions; credentials come from the environment |
 | `Dockerfile`, `requirements.txt` | the app image (Python 3.13, FastAPI) |
 | `app/main.py` | API: health, stream status, WS/MJPEG proxy, gate open, gate log |
+| `app/gatestate.py` | gate open/closed from a Frigate classifier over MQTT, for display |
+| `app/sound.py` | feedback tones on the intercom's speaker for accepted / refused codes |
 | `app/qr.py` | QR scanner: MQTT-triggered, verifies codes with gatekeys, opens the gate |
 | `app/static/index.html` | the page: MSE player, hold-to-open button, status |
 | `tools/probe.py` | asks the device which door endpoint and RTSP path are real |
@@ -76,8 +78,11 @@ curl -s http://localhost:8099/api/health
 | `GET` | `/api/stream/mjpeg?src=intercom` | fallback for browsers without MSE |
 | `POST` | `/api/gate/open` | `200 opened`, `429 cooldown / rate_limited`, `503 device_unreachable`, `502 device_error` |
 | `GET` | `/api/gate/log?limit=50` | newest attempts first |
+| `GET` | `/api/gate/state` | `state` (`open` / `closed` / `unknown`), `since`, and `reason` when unknown |
 | `GET` | `/api/qr/status` | `mqtt_connected`, `scanning`, `persons_at_gate`, `frames_scanned` |
 | `GET` | `/api/qr/log?limit=50` | decoded QR codes, newest first |
+| `GET` | `/api/sound/status` | feedback tones: enabled, volume, cue lengths, last played |
+| `POST` | `/api/sound/test?cue=success` | play a cue now (`success` / `error`), to judge them from the gate |
 
 Every gate attempt is appended as one JSON line to `/data/gate.log` in the
 `intercom-data` volume, with timestamp, source IP, `X-Forwarded-For`, user
@@ -124,6 +129,8 @@ off and everything else keeps working.
   must match `GATEKEYS_VERIFY_TOKEN` there.
 - `QR_ACTION=log` decodes and logs the verdict but never opens — prove it at
   your own gate this way first. `QR_ACTION=open` (the default) opens.
+- The person at the gate hears the verdict: a rising chime for accepted, a
+  low double beep for refused. See [Feedback tones](#feedback-tones-at-the-gate).
 - gatekeys unreachable means no code works; the button is unaffected. It
   never fails open.
 - An opening by code is in `/data/gate.log` like any other, with `ip: "qr"`
@@ -174,6 +181,76 @@ docker run --rm --network host eclipse-mosquitto:2 mosquitto_pub \
 # ...then the same with "type":"end" to stop it.
 ```
 
+## Feedback tones at the gate
+
+A refused code looks exactly like a code that was never read: the gate just
+does not move. So the intercom answers out loud — a rising three-note chime
+when gatekeys accepts a code, a low falling double beep when it does not. On a
+valid code the gate controller adds its own voice message a moment later, which
+is why the chime is kept under half a second.
+
+The intercom has no "play this file" API. What it has is the two-way audio
+channel meant for answering the door, so `app/sound.py` claims that channel and
+pushes the tone down it:
+
+```
+PUT /ISAPI/System/TwoWayAudio/channels/1/open
+PUT /ISAPI/System/TwoWayAudio/channels/1/audioData   <- G.711 u-law, 8 kHz mono
+PUT /ISAPI/System/TwoWayAudio/channels/1/close
+```
+
+The cues are not audio files: they are synthesised as u-law bytes at import, so
+there is nothing to ship and no ffmpeg in the app image. A whole cue takes about
+a second end to end, and it is fired and forgotten — the relay never waits on a
+beep, and a speaker that fails never stops a code being verified.
+
+```sh
+# hear them from the gate without printing a code first
+curl -X POST 'http://localhost:8099/api/sound/test?cue=success'
+curl -X POST 'http://localhost:8099/api/sound/test?cue=error'
+```
+
+- `INTERCOM_SOUND=off` silences them; the scanner is unaffected.
+- `INTERCOM_SOUND_VOLUME` (0..1, default 0.7) scales the synthesised tones. The
+  device's own speaker volume multiplies it — turn that down first if it
+  carries too far at night.
+- A cue is skipped while a call is in progress: a visitor talking to the house
+  outranks a beep.
+- While one cue is playing another is dropped rather than queued, so the beep
+  always refers to the code just shown.
+
+Device quirks this had to be built around, all confirmed against the real unit
+(DS-KV8213-WME1(C), firmware V3.7.0):
+
+- The response to `audioData` must not be read — the device answers its headers
+  at once, then holds the connection until a ~10s idle timeout.
+- The connection must stay open while the audio plays; the device plays from the
+  socket, so hanging up early cuts the cue short.
+- Its digest nonce expires within a couple of seconds and it then answers `401`
+  with no fresh challenge, so every request does its own challenge/response.
+- Its echo canceller flattens a steady tone, which is why the cues are short
+  bursts with hard onsets.
+
+## Gate position
+
+Optional, display only. The app cannot read where the gate is (see
+Behaviour notes), but a camera can: a Frigate state classification model
+watching the gate through another camera publishes `open` / `closed` over
+MQTT. Set `GATE_STATE_TOPIC` to that topic and the page shows
+"GATE IS OPEN · SINCE 09:03 · PER CAMERA" above the status line, and labels the
+button "Close gate" while it is open.
+
+- `open` means "not fully closed": half-way and moving included.
+- It is a camera's opinion. The button, the QR scanner and the cooldown never
+  consult it; the video stays the truth.
+- Frigate publishes the state only when it changes, and not retained, so the
+  last state is kept in `/data/gate_state.json` across restarts of this app.
+- The page says "POSITION UNKNOWN" rather than a remembered value when MQTT is
+  down, when Frigate is not `online` (its retained `<prefix>/available`
+  topic), and after a Frigate restart until Frigate reports again.
+- It uses the QR scanner's MQTT account, which then also needs read access to
+  `GATE_STATE_TOPIC` and `<prefix>/available`.
+
 ## Home-screen icon
 
 The site is installable. iPhone: open it in Safari, Share, "Add to Home
@@ -186,10 +263,11 @@ generated by `tools/make_icons.py` into `app/static/icons/`.
 
 - Hold-to-open (one second) is the confirm gesture; a tap does nothing. A
   mis-tap on a phone should not open the gate to the street.
-- The gate's position is never shown, because it cannot be read: the intercom
-  pulses a relay that other openers share, and a typical gate controller steps
-  open → stop → close on each pulse. A successful press reports "signal sent"
+- The gate's position cannot be read by this app: the intercom pulses a relay
+  that other openers share, and a typical gate controller steps open → stop →
+  close on each pulse. A successful press reports "signal sent"
   (`opened` in the API and the log means exactly that); the video is the truth.
+  A camera can still report it for display: see [Gate position](#gate-position).
 - Phone on its side: the active camera goes full screen with the gate button
   and status floating over it; tap the video for real browser fullscreen where
   supported. Swipe sideways to step through cameras.

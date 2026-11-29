@@ -25,7 +25,9 @@ from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from .gatestate import GateState
 from .qr import QrScanner
+from .sound import CUES, Speaker, cue_seconds
 
 log = logging.getLogger("intercom")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -88,12 +90,24 @@ STREAM_IDS = set(CAMERA_BY_ID)
 # check what it decodes, and opens the gate on a valid code. See app/qr.py.
 qr_scanner = QrScanner(GO2RTC_URL)
 
+# The intercom's speaker, used to tell the person at the gate whether the code
+# they held up was accepted. See app/sound.py.
+speaker = Speaker()
+qr_scanner.play_cue = speaker.cue
+
+# Open or closed, as seen by a Frigate classifier on another camera. Display
+# only: nothing below asks it before pulsing the relay. See app/gatestate.py.
+gate_state = GateState()
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     qr_scanner.start()
+    gate_state.start()
     yield
+    await gate_state.stop()
     await qr_scanner.stop()
+    await speaker.stop()
 
 
 app = FastAPI(title="intercom", docs_url=None, redoc_url=None, lifespan=lifespan)
@@ -483,6 +497,13 @@ async def gate_open(request: Request) -> JSONResponse:
     )
 
 
+@app.get("/api/gate/state")
+async def gate_state_status() -> dict[str, Any]:
+    """Open, closed or unknown — a camera's opinion, not a sensor reading.
+    See app/gatestate.py for when it is unknown and why."""
+    return gate_state.status()
+
+
 @app.get("/api/gate/log")
 async def gate_log(limit: int = 50) -> JSONResponse:
     """Most recent gate attempts, newest first. Answers 'who opened the gate
@@ -510,6 +531,32 @@ async def gate_log(limit: int = 50) -> JSONResponse:
 @app.get("/api/qr/status")
 async def qr_status() -> JSONResponse:
     return JSONResponse(qr_scanner.status(), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/sound/status")
+async def sound_status() -> JSONResponse:
+    return JSONResponse(speaker.status(), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/sound/test")
+async def sound_test(request: Request) -> JSONResponse:
+    """Play a cue on demand, so the tones can be judged from the gate without
+    printing a QR code first. Rate limited with everything else that makes the
+    intercom do something."""
+    cue = (request.query_params.get("cue") or "success").strip()
+    if cue not in CUES:
+        return JSONResponse({"ok": False, "error": f"unknown cue (have: {', '.join(CUES)})"}, status_code=404)
+    ip, _ = client_ip(request)
+    wait = per_ip_limiter.check(f"sound:{ip}", time.monotonic())
+    if wait is not None:
+        return JSONResponse(
+            {"ok": False, "error": "rate_limited", "retry_after": round(wait, 1)},
+            status_code=429, headers={"Retry-After": str(max(1, int(wait + 0.999)))},
+        )
+    played = await speaker.play(cue)
+    return JSONResponse({"ok": played, "cue": cue, "seconds": round(cue_seconds(cue), 2),
+                         "error": speaker.last_error if not played else None},
+                        status_code=200 if played else 503)
 
 
 @app.get("/api/qr/log")
