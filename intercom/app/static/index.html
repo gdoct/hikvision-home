@@ -134,13 +134,18 @@
   .cells.filled { grid-template-columns: 1fr; grid-template-rows: 1fr; }
   .cells.filled .placeholder { display: none; }
   .cell.placeholder { cursor: default; background: transparent; border-style: dashed; }
-  /* Taller than wide (a phone upright): rows stretched to the screen's
-     height leave each picture letterboxed in a tall box. Size every cell to
-     its own video instead (--ar, set once the stream reports its size) and
-     let the grid sit at the top. Wide screens keep the stretched rows. */
+  /* Taller than wide (a phone upright): a 2x2 grid makes every picture
+     tiny, and rows stretched to the screen's height letterbox them. So: one
+     column, each cell full width at its own video's shape (--ar, set once
+     the stream reports its size), no placeholder. If they do not all fit,
+     the column scrolls; the gate button stays put. Wide screens keep 2x2. */
   @media (max-aspect-ratio: 1/1) {
-    .cells:not(.filled) { grid-template-rows: none; grid-auto-rows: auto; align-content: start; }
+    .cells:not(.filled) {
+      grid-template-columns: 1fr; grid-template-rows: none; grid-auto-rows: auto;
+      align-content: start; overflow-y: auto;
+    }
     .cells:not(.filled) .cell { aspect-ratio: var(--ar, 16 / 9); }
+    .cells .placeholder { display: none; }
   }
   .cell.placeholder .code { color: var(--color-text-faint); }
   .cells.filled .cell:not(.active) { display: none; }

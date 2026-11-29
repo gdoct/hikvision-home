@@ -25,7 +25,8 @@ Slots 2 and 3 are optional. Each is defined entirely by its variables in
 
 With one camera the page is a single fullscreen view. Two are stacked; three
 or four make a 2×2 grid, the intercom top left and, with three, an empty
-fourth slot: tap a cell to fill the screen, Back to return, swipe sideways to step
+fourth slot. On a screen taller than wide (a phone upright) they form one
+full-width column instead, each at its video's own shape: tap a cell to fill the screen, Back to return, swipe sideways to step
 through. The gate button stays available in every view.
 
 Camera hosts are never sent to the browser — `/api/cameras` strips them
