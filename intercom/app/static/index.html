@@ -179,7 +179,7 @@
   .actions { padding: var(--space-4) 16px var(--space-3); display: flex; gap: 10px; }
   .gate {
     --p: 0;
-    flex: 1; height: 46px; overflow: visible; touch-action: none;
+    flex: 1; height: 54px; font-size: 17px; letter-spacing: .1em; overflow: visible; touch-action: none;
     transition: background .2s, color .2s, border-color .2s, transform .08s;
   }
   .gate .fill {
@@ -195,11 +195,23 @@
   .gate[data-state="failed"] > .corner { color: var(--color-alert); }
   .gate[data-state="pending"] .fill, .gate[data-state="sent"] .fill, .gate[data-state="cooldown"] .fill, .gate[data-state="failed"] .fill { display: none; }
 
-  .statusline { padding: 0 16px calc(var(--safe-bottom) + 22px); display: grid; gap: 2px; }
-  .statusline .detail { color: var(--color-text-faint); min-height: 15px; }
-  .statusline .gatestate { color: var(--color-text-faint); }
-  .statusline .gatestate[data-state="open"] { color: var(--color-accent-400); }
-  .statusline .gatestate[data-state="closed"] { color: var(--color-text); }
+  /* Under the button: plain sentences in the body font, the gate's position
+     first and largest, then what the button is doing, then any detail. */
+  .statusline {
+    padding: 2px 16px calc(var(--safe-bottom) + 20px); display: grid; gap: 4px;
+    font: 400 15px/1.4 var(--font-body); color: var(--color-text-muted);
+  }
+  .statusline .gatestate { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; color: var(--color-text); }
+  .statusline .gatestate .state { font-size: 18px; font-weight: 500; }
+  .statusline .gatestate .state::before {
+    content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px;
+    background: var(--color-text-faint); vertical-align: 1px;
+  }
+  .statusline .gatestate[data-state="open"] .state { color: var(--color-accent-400); }
+  .statusline .gatestate[data-state="open"] .state::before { background: var(--color-accent-400); }
+  .statusline .gatestate[data-state="closed"] .state::before { background: var(--color-text); }
+  .statusline .gatestate .meta { font-size: 14px; color: var(--color-text-faint); }
+  .statusline .detail { font-size: 14px; color: var(--color-text-faint); min-height: 20px; }
   .statusline .detail[data-kind="error"] { color: var(--color-alert); }
   .statusline .detail[data-kind="ok"] { color: var(--color-accent-400); }
 
@@ -226,7 +238,7 @@
     right: calc(var(--safe-right) + min(240px, 40vw) + 32px);
     text-shadow: 0 1px 2px rgba(0,0,0,.7);
   }
-  body.immersive .statusline .mono { color: var(--color-text); }
+  body.immersive .statusline, body.immersive .statusline .gatestate .meta { color: var(--color-text); }
   body.immersive .statusline .detail { min-height: 0; }
   body.immersive .statusline .detail[data-kind="error"] { color: var(--color-alert); }
   body.immersive .statusline .detail[data-kind="ok"] { color: var(--color-accent-400); }
@@ -270,9 +282,9 @@
     </button>
   </div>
   <div class="statusline">
-    <div class="mono gatestate hidden" id="gatestate" aria-live="polite"></div>
-    <div class="mono" id="statusline">GATE — READY · HOLD TO OPEN</div>
-    <div class="mono detail" id="detail" aria-live="polite"></div>
+    <div class="gatestate hidden" id="gatestate" aria-live="polite"></div>
+    <div id="statusline"></div>
+    <div class="detail" id="detail" aria-live="polite"></div>
   </div>
 
 <script>
@@ -285,8 +297,8 @@
 
   // ------------------------------------------------------------------ //
   // Strings. The server sets <html lang> from SITE_LANG (en | nl).
-  // Functions take the value they interpolate. Status texts are upper case
-  // on purpose: they render in the mono status line as written.
+  // Functions take the value they interpolate. Camera overlays keep the
+  // design's upper-case mono; the lines under the button are plain sentences.
   // ------------------------------------------------------------------ //
   const STRINGS = {
     en: {
@@ -298,23 +310,28 @@
       whyLoadFailed: 'COULD NOT LOAD THE VIDEO',
       intercomOffline: 'Intercom offline', cameraOffline: 'Camera offline', whyNotAnswering: 'NOT ANSWERING ON THE NETWORK',
       streamServiceDown: 'Stream service down', whyGo2rtc: 'GO2RTC IS NOT RUNNING',
-      openGate: 'Open gate', closeGate: 'Close gate', holdOpen: 'HOLD TO OPEN', holdClose: 'HOLD TO CLOSE',
+      // the button
+      openGate: 'Open gate', closeGate: 'Close gate', keepHolding: 'Keep holding', sending: 'Sending',
+      signalSent: 'Signal sent', notSent: 'Not sent', failedLabel: 'Failed', wait: (n) => `Wait ${n}s`,
       ariaOpen: 'Hold to open the gate', ariaClose: 'Hold to close the gate',
-      since: 'SINCE', positionUnknown: 'GATE POSITION UNKNOWN', perCamera: 'PER CAMERA',
-      gateIs: { open: 'GATE IS OPEN', closed: 'GATE IS CLOSED' },
-      reasons: { 'not configured': 'NOT CONFIGURED', 'mqtt down': 'MQTT DOWN', 'frigate offline': 'FRIGATE OFFLINE',
-                 'waiting for frigate to report': 'WAITING FOR FRIGATE TO REPORT', 'app unreachable': 'APP UNREACHABLE' },
-      gate: 'GATE', ready: 'READY', confirming: 'CONFIRMING', keepHoldingStatus: 'KEEP HOLDING', keepHolding: 'Keep holding',
-      sending: 'Sending', sendingStatus: 'SENDING', signalSent: 'Signal sent', signalSentStatus: 'SIGNAL SENT',
-      pulsedKnown: 'RELAY PULSED. THE POSITION ABOVE FOLLOWS ONCE THE CAMERA SEES IT — CHECK THE VIDEO.',
-      pulsedUnknown: 'RELAY PULSED. GATE POSITION IS NOT KNOWN — CHECK THE VIDEO.',
-      cooldown: 'COOLDOWN', justSent: 'JUST SENT', waitMoment: 'WAIT A MOMENT BEFORE TRYING AGAIN',
-      rateLimited: 'RATE LIMITED', retryIn: (n) => `RETRY IN ${n}S`, tooMany: 'TOO MANY ATTEMPTS',
-      failed: 'FAILED', failedLabel: 'Failed', intercomOfflineStatus: 'INTERCOM OFFLINE',
-      intercomNotAnswering: 'THE INTERCOM IS NOT ANSWERING. NO SIGNAL REACHED THE GATE.',
-      notSent: 'Not sent', intercomRefused: 'INTERCOM REFUSED', intercomRefusedDetail: 'THE INTERCOM REFUSED THE COMMAND',
-      appUnreachable: 'APP UNREACHABLE', unexpected: 'UNEXPECTED RESPONSE FROM THE APP', cannotReachApp: 'COULD NOT REACH THE INTERCOM APP',
-      wait: (n) => `Wait ${n}s`, readyIn: (n) => `READY IN ${n}S`,
+      // the gate position line
+      gateIs: { open: 'The gate is open', closed: 'The gate is closed' }, since: 'since',
+      perCamera: 'according to the camera', positionUnknown: 'Gate position unknown',
+      reasons: { 'not configured': 'not set up', 'mqtt down': 'MQTT unreachable', 'frigate offline': 'Frigate offline',
+                 'waiting for frigate to report': 'waiting for Frigate', 'app unreachable': 'app unreachable' },
+      // the status line and the line under it
+      holdOpen: 'Hold the button to open the gate', holdClose: 'Hold the button to close the gate',
+      keepHoldingStatus: 'Keep holding…', sendingStatus: 'Sending…', sentAt: (t) => `Signal sent at ${t}`,
+      pulsedKnown: 'The relay was pulsed. The position above follows once the camera sees the gate move — check the video.',
+      pulsedUnknown: 'The relay was pulsed. Whether the gate is open cannot be read here — check the video.',
+      justSent: 'Just sent', waitMoment: 'Wait a moment before trying again.',
+      rateLimited: (n) => `Too many attempts — try again in ${n} s`, tooMany: 'Too many attempts in a short time.',
+      failedOffline: 'Not sent: the intercom is offline',
+      intercomNotAnswering: 'The intercom is not answering, so no signal reached the gate.',
+      failedRefused: 'Not sent: the intercom refused', intercomRefusedDetail: 'The intercom refused the command.',
+      failedApp: (code) => (code ? `Failed (HTTP ${code})` : 'Failed: the app cannot be reached'),
+      unexpected: 'Unexpected response from the app.', cannotReachApp: 'Could not reach the intercom app.',
+      readyIn: (n) => `ready again in ${n} s`,
     },
     nl: {
       allCameras: 'Alle camera’s', grid: 'Overzicht', back: 'Terug', defaultIntercom: 'Intercom hek',
@@ -325,23 +342,25 @@
       whyLoadFailed: 'HET BEELD KON NIET WORDEN GELADEN',
       intercomOffline: 'Intercom offline', cameraOffline: 'Camera offline', whyNotAnswering: 'REAGEERT NIET OP HET NETWERK',
       streamServiceDown: 'Beelddienst uit', whyGo2rtc: 'GO2RTC DRAAIT NIET',
-      openGate: 'Hek openen', closeGate: 'Hek sluiten', holdOpen: 'VASTHOUDEN OM TE OPENEN', holdClose: 'VASTHOUDEN OM TE SLUITEN',
+      openGate: 'Hek openen', closeGate: 'Hek sluiten', keepHolding: 'Blijf vasthouden', sending: 'Versturen',
+      signalSent: 'Signaal verstuurd', notSent: 'Niet verstuurd', failedLabel: 'Mislukt', wait: (n) => `Wacht ${n}s`,
       ariaOpen: 'Vasthouden om het hek te openen', ariaClose: 'Vasthouden om het hek te sluiten',
-      since: 'SINDS', positionUnknown: 'STAND VAN HET HEK ONBEKEND', perCamera: 'VOLGENS CAMERA',
-      gateIs: { open: 'HEK IS OPEN', closed: 'HEK IS DICHT' },
-      reasons: { 'not configured': 'NIET INGESTELD', 'mqtt down': 'MQTT ONBEREIKBAAR', 'frigate offline': 'FRIGATE OFFLINE',
-                 'waiting for frigate to report': 'WACHTEN OP FRIGATE', 'app unreachable': 'APP ONBEREIKBAAR' },
-      gate: 'HEK', ready: 'GEREED', confirming: 'BEVESTIGEN', keepHoldingStatus: 'BLIJF VASTHOUDEN', keepHolding: 'Blijf vasthouden',
-      sending: 'Versturen', sendingStatus: 'VERSTUREN', signalSent: 'Signaal verstuurd', signalSentStatus: 'SIGNAAL VERSTUURD',
-      pulsedKnown: 'RELAIS GESCHAKELD. DE STAND HIERBOVEN VOLGT ZODRA DE CAMERA HET ZIET — KIJK OP HET BEELD.',
-      pulsedUnknown: 'RELAIS GESCHAKELD. DE STAND VAN HET HEK IS NIET BEKEND — KIJK OP HET BEELD.',
-      cooldown: 'EVEN WACHTEN', justSent: 'NET VERSTUURD', waitMoment: 'WACHT EVEN EN PROBEER HET DAN OPNIEUW',
-      rateLimited: 'TE VAAK GEPROBEERD', retryIn: (n) => `OPNIEUW OVER ${n}S`, tooMany: 'TE VEEL POGINGEN',
-      failed: 'MISLUKT', failedLabel: 'Mislukt', intercomOfflineStatus: 'INTERCOM OFFLINE',
-      intercomNotAnswering: 'DE INTERCOM REAGEERT NIET. ER IS GEEN SIGNAAL NAAR HET HEK GEGAAN.',
-      notSent: 'Niet verstuurd', intercomRefused: 'INTERCOM WEIGERT', intercomRefusedDetail: 'DE INTERCOM WEIGERDE HET COMMANDO',
-      appUnreachable: 'APP ONBEREIKBAAR', unexpected: 'ONVERWACHT ANTWOORD VAN DE APP', cannotReachApp: 'DE INTERCOM-APP IS NIET BEREIKBAAR',
-      wait: (n) => `Wacht ${n}s`, readyIn: (n) => `GEREED OVER ${n}S`,
+      gateIs: { open: 'Het hek is open', closed: 'Het hek is dicht' }, since: 'sinds',
+      perCamera: 'volgens de camera', positionUnknown: 'Stand van het hek onbekend',
+      reasons: { 'not configured': 'niet ingesteld', 'mqtt down': 'MQTT onbereikbaar', 'frigate offline': 'Frigate offline',
+                 'waiting for frigate to report': 'wachten op Frigate', 'app unreachable': 'app onbereikbaar' },
+      holdOpen: 'Houd de knop vast om het hek te openen', holdClose: 'Houd de knop vast om het hek te sluiten',
+      keepHoldingStatus: 'Blijf vasthouden…', sendingStatus: 'Versturen…', sentAt: (t) => `Signaal verstuurd om ${t}`,
+      pulsedKnown: 'Het relais is geschakeld. De stand hierboven volgt zodra de camera het hek ziet bewegen — kijk op het beeld.',
+      pulsedUnknown: 'Het relais is geschakeld. Of het hek open is, is hier niet te zien — kijk op het beeld.',
+      justSent: 'Net verstuurd', waitMoment: 'Wacht even en probeer het dan opnieuw.',
+      rateLimited: (n) => `Te vaak geprobeerd — probeer het over ${n} s opnieuw`, tooMany: 'Te veel pogingen in korte tijd.',
+      failedOffline: 'Niet verstuurd: de intercom is offline',
+      intercomNotAnswering: 'De intercom reageert niet, dus er is geen signaal naar het hek gegaan.',
+      failedRefused: 'Niet verstuurd: de intercom weigert', intercomRefusedDetail: 'De intercom weigerde het commando.',
+      failedApp: (code) => (code ? `Mislukt (HTTP ${code})` : 'Mislukt: de app is niet bereikbaar'),
+      unexpected: 'Onverwacht antwoord van de app.', cannotReachApp: 'De intercom-app is niet bereikbaar.',
+      readyIn: (n) => `over ${n} s weer beschikbaar`,
     },
   };
   const LANG = STRINGS[document.documentElement.lang] ? document.documentElement.lang : 'en';
@@ -600,7 +619,7 @@
   // ------------------------------------------------------------------ //
   const HOLD_MS = 1000;
   let holdStart = 0, holdRaf = 0, busy = false, cooldownTimer = 0;
-  const clock = () => new Date().toTimeString().slice(0, 8);
+  const clock = () => new Date().toTimeString().slice(0, 5);
 
   function setGate(state, label) {
     gate.dataset.state = state; gate.style.setProperty('--p', '0');
@@ -618,8 +637,8 @@
     if (!epoch) return '';
     const d = new Date(epoch * 1000), now = new Date();
     const hm = d.toTimeString().slice(0, 5);
-    if (d.toDateString() === now.toDateString()) return ` · ${T.since} ${hm}`;
-    return ` · ${T.since} ${d.toLocaleDateString(LANG, { weekday: 'short' }).toUpperCase()} ${hm}`;
+    if (d.toDateString() === now.toDateString()) return `${T.since} ${hm}`;
+    return `${T.since} ${d.toLocaleDateString(LANG, { weekday: 'long' })} ${hm}`;
   }
   function renderGateState(s) {
     gateStateEnabled = !!(s && s.enabled);
@@ -627,14 +646,22 @@
     gateStateEl.classList.toggle('hidden', !gateStateEnabled);
     gateStateEl.dataset.state = gateState;
     if (gateStateEnabled) {
-      gateStateEl.textContent = gateState === 'unknown'
-        ? `${T.positionUnknown}${s.reason ? ' · ' + (T.reasons[s.reason] || s.reason.toUpperCase()) : ''}`
-        : `${T.gateIs[gateState] || gateState.toUpperCase()}${sinceText(s.since)} · ${T.perCamera}`;
+      // "The gate is closed" large, "since 10:58 · according to the camera" small.
+      const main = document.createElement('span'), meta = document.createElement('span');
+      main.className = 'state'; meta.className = 'meta';
+      if (gateState === 'unknown') {
+        main.textContent = T.positionUnknown;
+        meta.textContent = s.reason ? (T.reasons[s.reason] || s.reason) : '';
+      } else {
+        main.textContent = T.gateIs[gateState] || gateState;
+        meta.textContent = [sinceText(s.since), T.perCamera].filter(Boolean).join(' · ');
+      }
+      gateStateEl.replaceChildren(main, meta);
     }
     if (gate.dataset.state === 'idle') {
       gateLabel.textContent = idleLabel();
       gate.setAttribute('aria-label', gateState === 'open' ? T.ariaClose : T.ariaOpen);
-      if (statusReady) setStatus(T.ready, idleHint(), true);
+      if (statusReady) setStatus(idleHint(), true);
     }
   }
   async function pollGateState() {
@@ -648,9 +675,8 @@
   // statusBase is the line without the cooldown countdown; statusReady says
   // it is the idle "ready, hold to open" line, which follows the gate state.
   let statusBase = '', statusReady = false;
-  function setStatus(status, meta, ready = false) {
-    statusBase = `${T.gate} — ${status}${meta ? ' · ' + meta : ''}`;
-    statusReady = ready; statusline.textContent = statusBase;
+  function setStatus(text, ready = false) {
+    statusBase = text; statusReady = ready; statusline.textContent = text;
   }
   function setDetail(kind, text) { detail.dataset.kind = kind || ''; detail.textContent = text || ''; }
 
@@ -660,7 +686,7 @@
     gate.setPointerCapture?.(ev.pointerId);
     holdStart = performance.now();
     setGate('holding', T.keepHolding);
-    setStatus(T.confirming, T.keepHoldingStatus);
+    setStatus(T.keepHoldingStatus);
     const step = (t) => {
       const p = Math.min(1, (t - holdStart) / HOLD_MS);
       gate.style.setProperty('--p', p.toFixed(3));
@@ -672,7 +698,7 @@
   function cancelHold() {
     if (gate.dataset.state !== 'holding') return;
     cancelAnimationFrame(holdRaf);
-    setGate('idle', idleLabel()); setStatus(T.ready, idleHint(), true);
+    setGate('idle', idleLabel()); setStatus(idleHint(), true);
   }
   gate.addEventListener('pointerdown', beginHold);
   gate.addEventListener('pointerup', cancelHold);
@@ -683,7 +709,7 @@
   async function fire() {
     cancelAnimationFrame(holdRaf);
     busy = true;
-    setGate('pending', T.sending); setStatus(T.sendingStatus, clock()); setDetail('', '');
+    setGate('pending', T.sending); setStatus(T.sendingStatus); setDetail('', '');
     if (navigator.vibrate) navigator.vibrate(30);
 
     let data = null, status = 0;
@@ -696,28 +722,28 @@
       // The intercom only pulses a relay that other openers share, and the
       // gate controller steps open → stop → close on each pulse. The gate's
       // position cannot be read, so say what was done, never where it is.
-      setGate('sent', T.signalSent); setStatus(T.signalSentStatus, clock());
+      setGate('sent', T.signalSent); setStatus(T.sentAt(clock()));
       setDetail('ok', gateStateEnabled ? T.pulsedKnown : T.pulsedUnknown);
       if (navigator.vibrate) navigator.vibrate([40, 60, 40]);
       startCooldown(data.cooldown || 5, 'sent'); return;
     }
     const reason = data && data.reason;
     if (reason === 'cooldown') {
-      setStatus(T.cooldown, T.justSent); setDetail('', T.waitMoment);
+      setStatus(T.justSent); setDetail('', T.waitMoment);
       startCooldown(data.retry_after || 3, 'cooldown');
     } else if (reason === 'rate_limited') {
-      setStatus(T.rateLimited, T.retryIn(Math.ceil(data.retry_after || 30))); setDetail('error', T.tooMany);
+      setStatus(T.rateLimited(Math.ceil(data.retry_after || 30))); setDetail('error', T.tooMany);
       startCooldown(data.retry_after || 30, 'cooldown');
     } else if (reason === 'device_unreachable') {
-      setGate('failed', T.intercomOffline); setStatus(T.failed, T.intercomOfflineStatus);
+      setGate('failed', T.intercomOffline); setStatus(T.failedOffline);
       setDetail('error', T.intercomNotAnswering);
       startCooldown(data.cooldown || 5, 'failed');
     } else if (reason === 'device_error') {
-      setGate('failed', T.notSent); setStatus(T.failed, T.intercomRefused);
-      setDetail('error', (data.detail || T.intercomRefusedDetail).toUpperCase());
+      setGate('failed', T.notSent); setStatus(T.failedRefused);
+      setDetail('error', data.detail || T.intercomRefusedDetail);
       startCooldown(data.cooldown || 5, 'failed');
     } else {
-      setGate('failed', T.failedLabel); setStatus(T.failed, status ? `HTTP ${status}` : T.appUnreachable);
+      setGate('failed', T.failedLabel); setStatus(T.failedApp(status));
       setDetail('error', status ? T.unexpected : T.cannotReachApp);
       startCooldown(5, 'failed');
     }
@@ -730,7 +756,7 @@
       const left = Math.max(0, (until - Date.now()) / 1000);
       if (left <= 0) {
         clearInterval(cooldownTimer); busy = false;
-        setGate('idle', idleLabel()); setStatus(T.ready, idleHint(), true);
+        setGate('idle', idleLabel()); setStatus(idleHint(), true);
         return;
       }
       if (keep === 'cooldown') { setGate('cooldown', T.wait(Math.ceil(left))); }
@@ -747,7 +773,7 @@
     liveText.textContent = T.connecting; viewToggle.textContent = T.grid;
     titleEl.textContent = T.defaultIntercom;
     gateLabel.textContent = T.openGate; gate.setAttribute('aria-label', T.ariaOpen);
-    setStatus(T.ready, T.holdOpen, true);
+    setStatus(T.holdOpen, true);
     try {
       const r = await fetch('/api/cameras', { cache: 'no-store' });
       const d = await r.json();
