@@ -95,6 +95,13 @@ services:
       # Gate open/closed, as published by a Frigate state classifier
       # (app/gatestate.py). Display only. Empty = the page shows no position.
       GATE_STATE_TOPIC: ${GATE_STATE_TOPIC:-}
+      # "Open and close again" (app/autoclose.py): needs GATE_STATE_TOPIC and
+      # MQTT. Closes after QUIET seconds without a Frigate object on these
+      # cameras (empty = QR_FRIGATE_CAMERA plus the GATE_STATE_TOPIC camera).
+      GATE_ACTIVITY_CAMERAS: ${GATE_ACTIVITY_CAMERAS:-}
+      GATE_AUTOCLOSE_QUIET_SECONDS: ${GATE_AUTOCLOSE_QUIET_SECONDS:-60}
+      GATE_AUTOCLOSE_PARKED_SECONDS: ${GATE_AUTOCLOSE_PARKED_SECONDS:-120}
+      GATE_AUTOCLOSE_MAX_SECONDS: ${GATE_AUTOCLOSE_MAX_SECONDS:-1800}
       QR_SCAN_FPS: ${QR_SCAN_FPS:-8}
       QR_LINGER_SECONDS: ${QR_LINGER_SECONDS:-90}
       # A tracked person Frigate has said nothing about for this long is

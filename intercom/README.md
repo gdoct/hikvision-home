@@ -25,6 +25,7 @@ a physical gate and asks nobody who they are.
 | `Dockerfile`, `requirements.txt` | the app image (Python 3.13, FastAPI) |
 | `app/main.py` | API: health, stream status, WS/MJPEG proxy, gate open, gate log |
 | `app/gatestate.py` | gate open/closed from a Frigate classifier over MQTT, for display |
+| `app/autoclose.py` | "open and close again": closes the gate after a quiet minute, from Frigate's events |
 | `app/sound.py` | feedback tones on the intercom's speaker for accepted / refused codes |
 | `app/qr.py` | QR scanner: MQTT-triggered, verifies codes with gatekeys, opens the gate |
 | `app/static/index.html` | the page: MSE player, hold-to-open button, status |
@@ -78,7 +79,9 @@ curl -s http://localhost:8099/api/health
 | `GET` | `/api/stream/mjpeg?src=intercom` | fallback for browsers without MSE |
 | `POST` | `/api/gate/open` | `200 opened`, `429 cooldown / rate_limited`, `503 device_unreachable`, `502 device_error` |
 | `GET` | `/api/gate/log?limit=50` | newest attempts first |
-| `GET` | `/api/gate/state` | `state` (`open` / `closed` / `unknown`), `since`, and `reason` when unknown |
+| `POST` | `/api/gate/auto` | open and close again: `200 opened` (pulsed) or `watching` (was already open), `409 state_unknown / already_running / unavailable`, else as `/api/gate/open` |
+| `DELETE` | `/api/gate/auto` | cancel the running session; pulses nothing |
+| `GET` | `/api/gate/state` | `state` (`open` / `closed` / `unknown`), `since`, `reason` when unknown, and `auto` (the open-and-close session) |
 | `GET` | `/api/qr/status` | `mqtt_connected`, `scanning`, `persons_at_gate`, `frames_scanned` |
 | `GET` | `/api/qr/log?limit=50` | decoded QR codes, newest first |
 | `GET` | `/api/sound/status` | feedback tones: enabled, volume, cue lengths, last played |
@@ -243,7 +246,8 @@ button "Close gate" while it is open.
 
 - `open` means "not fully closed": half-way and moving included.
 - It is a camera's opinion. The button, the QR scanner and the cooldown never
-  consult it; the video stays the truth.
+  consult it; the video stays the truth. The one thing that does act on it is
+  [Open and close again](#open-and-close-again).
 - Frigate publishes the state only when it changes, and not retained, so the
   last state is kept in `/data/gate_state.json` across restarts of this app.
 - The page says "POSITION UNKNOWN" rather than a remembered value when MQTT is
@@ -251,6 +255,43 @@ button "Close gate" while it is open.
   topic), and after a Frigate restart until Frigate reports again.
 - It uses the QR scanner's MQTT account, which then also needs read access to
   `GATE_STATE_TOPIC` and `<prefix>/available`.
+
+## Open and close again
+
+A second button, "Open and close again automatically" (held like the first):
+it opens the gate, waits until nobody is using it, and closes it. Made for a
+delivery, the mail, a car driving in.
+
+It needs [Gate position](#gate-position) and the MQTT account; without them
+the button is not there. "Close" is just another pulse on a relay that steps
+open → stop → close, so every pulse of a session depends on what the camera
+reports right before it.
+
+1. Gate reported closed: pulse, then wait for the camera to see it open.
+   Already open: no pulse, only watch. Position unknown: refused.
+2. Watch Frigate's `<prefix>/events` on `GATE_ACTIVITY_CAMERAS` (default: the
+   intercom's camera and the one the position classifier looks through). Any
+   tracked object is activity: a person, a car, a dog.
+3. After `GATE_AUTOCLOSE_QUIET_SECONDS` (60) without activity, and with the
+   gate still reported open: pulse, then wait for the camera to see it closed.
+
+The page shows where a session is ("No activity — the gate closes in 42 s")
+and the button turns into "Cancel automatic closing".
+
+- Not knowing is not quiet: with the position unknown, MQTT down or Frigate
+  offline the countdown does not run.
+- An object that stops moving still counts for `GATE_AUTOCLOSE_PARKED_SECONDS`
+  (120), then no longer, so a car parked in view does not keep the gate open.
+  A car that stands still *in the gateway* for longer than that plus the quiet
+  minute is no longer seen as activity.
+- Any other pulse (the first button, a QR code) ends the session, and so does
+  the gate being reported closed: someone took over.
+- Never quiet for `GATE_AUTOCLOSE_MAX_SECONDS` (30 minutes): it gives up and
+  leaves the gate open. Restarting the app also forgets a running session.
+- Every step is in `gate.log` (`action`: `auto_open`, `auto_watch`,
+  `auto_close`, `auto_end`).
+- It is not a safety device. Frigate can miss a person; the gate's own
+  photocells and force limit are what stop it closing on someone.
 
 ## Home-screen icon
 

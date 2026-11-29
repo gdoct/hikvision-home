@@ -193,10 +193,10 @@
   .cell .overlay .mono { max-width: 34ch; }
 
   /* — actions — */
-  .actions { padding: var(--space-4) 16px var(--space-3); display: flex; gap: 10px; }
+  .actions { padding: var(--space-4) 16px var(--space-3); display: flex; flex-direction: column; gap: 10px; }
   .gate {
     --p: 0;
-    flex: 1; height: 54px; font-size: 17px; letter-spacing: .1em; overflow: visible; touch-action: none;
+    flex: none; height: 54px; font-size: 17px; letter-spacing: .1em; overflow: visible; touch-action: none;
     transition: background .2s, color .2s, border-color .2s, transform .08s;
   }
   .gate .fill {
@@ -211,6 +211,18 @@
   .gate[data-state="failed"] { background: transparent; color: var(--color-alert); border-color: var(--color-alert); }
   .gate[data-state="failed"] > .corner { color: var(--color-alert); }
   .gate[data-state="pending"] .fill, .gate[data-state="sent"] .fill, .gate[data-state="cooldown"] .fill, .gate[data-state="failed"] .fill { display: none; }
+
+  /* Two buttons, one filled (the default) and one outlined below it. With
+     the gate closed the default is "open and close again"; otherwise it is
+     the plain open/close one (renderAuto swaps btn-primary and .minor).
+     The "open and close again" label is long and may wrap. */
+  .gate.auto { height: auto; min-height: 54px; padding: 8px 12px; line-height: 1.25; text-align: center; }
+  .gate.minor {
+    order: 1; height: auto; min-height: 44px; padding: 8px 12px;
+    font-size: 13px; line-height: 1.25; letter-spacing: .08em; text-align: center;
+  }
+  .gate.auto[data-state="running"] { color: var(--color-accent-400); border-color: var(--color-accent-400); }
+  .gate.auto[data-state="running"] > .corner { color: var(--color-accent-400); }
 
   /* Under the button: plain sentences in the body font, the gate's position
      first and largest, then what the button is doing, then any detail. */
@@ -228,6 +240,9 @@
   .statusline .gatestate[data-state="open"] .state::before { background: var(--color-accent-400); }
   .statusline .gatestate[data-state="closed"] .state::before { background: var(--color-text); }
   .statusline .gatestate .meta { font-size: 14px; color: var(--color-text-faint); }
+  .statusline .autoline { color: var(--color-text); }
+  .statusline .autoline[data-kind="error"] { color: var(--color-alert); }
+  .statusline .autoline[data-kind="ok"] { color: var(--color-accent-400); }
   .statusline .detail { font-size: 14px; color: var(--color-text-faint); min-height: 20px; }
   .statusline .detail[data-kind="error"] { color: var(--color-alert); }
   .statusline .detail[data-kind="ok"] { color: var(--color-accent-400); }
@@ -297,9 +312,14 @@
       <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
       <span class="fill"></span><span class="label" id="gate-label">Open gate</span>
     </button>
+    <button class="btn blueprint gate auto hidden" id="auto" data-state="idle">
+      <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
+      <span class="fill"></span><span class="label" id="auto-label">Open and close again automatically</span>
+    </button>
   </div>
   <div class="statusline">
     <div class="gatestate hidden" id="gatestate" aria-live="polite"></div>
+    <div class="autoline hidden" id="autoline" aria-live="polite"></div>
     <div id="statusline"></div>
     <div class="detail" id="detail" aria-live="polite"></div>
   </div>
@@ -311,6 +331,7 @@
   const live = $('live'), liveText = $('live-text');
   const cellsEl = $('cells'), pager = $('pager'), viewToggle = $('view-toggle'), titleEl = $('title');
   const gate = $('gate'), gateLabel = $('gate-label'), statusline = $('statusline'), detail = $('detail'), gateStateEl = $('gatestate');
+  const autoBtn = $('auto'), autoLabel = $('auto-label'), autoLine = $('autoline');
 
   // ------------------------------------------------------------------ //
   // Strings. The server sets <html lang> from SITE_LANG (en | nl).
@@ -349,6 +370,25 @@
       failedApp: (code) => (code ? `Failed (HTTP ${code})` : 'Failed: the app cannot be reached'),
       unexpected: 'Unexpected response from the app.', cannotReachApp: 'Could not reach the intercom app.',
       readyIn: (n) => `ready again in ${n} s`,
+      // the second button: open, and close again when nobody is using the gate
+      autoOpen: (min) => `Open and close again automatically (${min} min)`, autoWatch: 'Close automatically',
+      autoCancel: 'Cancel automatic closing',
+      autoOpening: 'Automatic closing is on — waiting for the gate to open',
+      autoActivity: 'Activity at the gate — it stays open',
+      autoNoView: 'Automatic closing is waiting: the gate cannot be watched right now',
+      autoClosesIn: (n) => `No activity — the gate closes in ${n} s`,
+      autoClosing: 'Closing the gate automatically…',
+      autoEnded: {
+        closed: 'The gate was closed automatically',
+        closed_by_other: 'Automatic closing stopped: the gate is already closed',
+        cancelled: 'Automatic closing cancelled',
+        did_not_open: 'Automatic closing stopped: the camera did not see the gate open',
+        gave_up: 'Automatic closing gave up: it never got quiet — the gate is still open',
+        close_failed: 'Automatic closing failed: the intercom is not answering — the gate is still open',
+        close_unconfirmed: 'Closing signal sent, but the camera does not see the gate closed — check the video',
+        error: 'Automatic closing stopped on an error — the gate may still be open',
+      },
+      autoNeedsState: 'Automatic closing is not possible: the gate position is unknown.',
     },
     nl: {
       allCameras: 'Alle camera’s', grid: 'Overzicht', back: 'Terug', defaultIntercom: 'Intercom hek',
@@ -378,6 +418,24 @@
       failedApp: (code) => (code ? `Mislukt (HTTP ${code})` : 'Mislukt: de app is niet bereikbaar'),
       unexpected: 'Onverwacht antwoord van de app.', cannotReachApp: 'De intercom-app is niet bereikbaar.',
       readyIn: (n) => `over ${n} s weer beschikbaar`,
+      autoOpen: (min) => `Openen en slim sluiten (${min} min)`, autoWatch: 'Slim sluiten',
+      autoCancel: 'Slim sluiten annuleren',
+      autoOpening: 'Slim sluiten staat aan — wachten tot het hek opengaat',
+      autoActivity: 'Er is activiteit bij het hek — het blijft open',
+      autoNoView: 'Slim sluiten wacht: het hek is nu niet te volgen',
+      autoClosesIn: (n) => `Geen activiteit — het hek sluit over ${n} s`,
+      autoClosing: 'Het hek wordt zometeen slim gesloten…',
+      autoEnded: {
+        closed: 'Het hek is slim gesloten',
+        closed_by_other: 'Slim sluiten gestopt: het hek is al dicht',
+        cancelled: 'Slim sluiten geannuleerd',
+        did_not_open: 'Slim sluiten gestopt: de camera zag het hek niet opengaan',
+        gave_up: 'Slim sluiten opgegeven: het werd niet rustig — het hek staat nog open',
+        close_failed: 'Slim sluiten mislukt: de intercom reageert niet — het hek staat nog open',
+        close_unconfirmed: 'Sluitsignaal verstuurd, maar de camera ziet het hek niet dicht — kijk op het beeld',
+        error: 'Slim sluiten is gestopt door een fout — het hek staat mogelijk nog open',
+      },
+      autoNeedsState: 'Slim sluiten kan niet: de stand van het hek is onbekend.',
     },
   };
   const LANG = STRINGS[document.documentElement.lang] ? document.documentElement.lang : 'en';
@@ -686,6 +744,49 @@
       gate.setAttribute('aria-label', gateState === 'open' ? T.ariaClose : T.ariaOpen);
       if (statusReady) setStatus(idleHint(), true);
     }
+    if (s && s.auto !== undefined) auto = s.auto;
+    renderAuto();
+  }
+
+  // ------------------------------------------------------------------ //
+  // Open and close again: the server opens the gate, watches the cameras
+  // and closes it after a quiet minute (app/autoclose.py). The page only
+  // starts or cancels that and repeats what the server says about it. The
+  // button exists only when the server can do it.
+  // ------------------------------------------------------------------ //
+  let auto = null, autoBusy = false;
+  const autoRunning = () => !!(auto && auto.phase !== 'idle');
+  function renderAuto() {
+    const on = !!(auto && auto.available);
+    // Gate closed: "open and close again" is the default. Gate open: only
+    // the plain close button, unless a session is running (then it cancels).
+    // Not while a button is held or sending, so nothing moves under a finger.
+    if (!busy && !holdBtn) {
+      const lead = on && !autoRunning() && gateState === 'closed';
+      autoBtn.classList.toggle('hidden', !on || (gateState === 'open' && !autoRunning()));
+      autoBtn.classList.toggle('btn-primary', lead); autoBtn.classList.toggle('minor', !lead);
+      gate.classList.toggle('btn-primary', !lead); gate.classList.toggle('minor', lead);
+    }
+    let text = '', kind = '';
+    if (on && auto.phase === 'opening') text = T.autoOpening;
+    else if (on && auto.phase === 'closing') text = T.autoClosing;
+    else if (on && auto.phase === 'monitoring') {
+      text = auto.hold === 'activity' ? T.autoActivity : auto.hold === 'no_view' ? T.autoNoView
+        : T.autoClosesIn(Math.ceil(auto.closes_in ?? auto.quiet_seconds));
+    } else if (on && auto.last && auto.last.age < 120) {
+      const o = auto.last.outcome;
+      text = T.autoEnded[o] || o;
+      kind = o === 'closed' ? 'ok' : (o === 'cancelled' || o === 'closed_by_other') ? '' : 'error';
+    }
+    autoLine.textContent = text; autoLine.dataset.kind = kind;
+    autoLine.classList.toggle('hidden', !text);
+    if (!on || autoBusy || holdBtn === autoBtn) return;
+    autoBtn.dataset.state = autoRunning() ? 'running' : 'idle';
+    autoBtn.style.setProperty('--p', '0');
+    autoLabel.textContent = autoRunning() ? T.autoCancel : (gateState === 'open' ? T.autoWatch
+      : T.autoOpen((auto.quiet_seconds / 60).toLocaleString(LANG, { maximumFractionDigits: 1 })));
+    // Without the position the server refuses to start; cancelling always works.
+    autoBtn.disabled = !autoRunning() && gateState === 'unknown';
   }
   async function pollGateState() {
     if (document.visibilityState !== 'visible') return;
@@ -703,31 +804,73 @@
   }
   function setDetail(kind, text) { detail.dataset.kind = kind || ''; detail.textContent = text || ''; }
 
+  // Both buttons are held the same way; holdBtn is the one being held.
+  let holdBtn = null;
   function beginHold(ev) {
-    if (busy || gate.dataset.state !== 'idle') return;
+    const btn = ev.currentTarget, isAuto = btn === autoBtn;
+    if (busy || holdBtn) return;
+    if (isAuto ? !['idle', 'running'].includes(btn.dataset.state) : btn.dataset.state !== 'idle') return;
     ev.preventDefault();
-    gate.setPointerCapture?.(ev.pointerId);
-    holdStart = performance.now();
-    setGate('holding', T.keepHolding);
-    setStatus(T.keepHoldingStatus);
+    btn.setPointerCapture?.(ev.pointerId);
+    holdBtn = btn; holdStart = performance.now();
+    if (isAuto) { btn.dataset.state = 'holding'; autoLabel.textContent = T.keepHolding; }
+    else { setGate('holding', T.keepHolding); setStatus(T.keepHoldingStatus); }
     const step = (t) => {
       const p = Math.min(1, (t - holdStart) / HOLD_MS);
-      gate.style.setProperty('--p', p.toFixed(3));
-      if (p >= 1) { fire(); return; }
+      btn.style.setProperty('--p', p.toFixed(3));
+      if (p >= 1) { holdBtn = null; (isAuto ? fireAuto : fire)(); return; }
       holdRaf = requestAnimationFrame(step);
     };
     holdRaf = requestAnimationFrame(step);
   }
-  function cancelHold() {
-    if (gate.dataset.state !== 'holding') return;
+  function cancelHold(ev) {
+    if (!holdBtn || holdBtn !== ev.currentTarget) return;
     cancelAnimationFrame(holdRaf);
-    setGate('idle', idleLabel()); setStatus(idleHint(), true);
+    const btn = holdBtn; holdBtn = null;
+    if (btn === autoBtn) renderAuto();
+    else { setGate('idle', idleLabel()); setStatus(idleHint(), true); }
   }
-  gate.addEventListener('pointerdown', beginHold);
-  gate.addEventListener('pointerup', cancelHold);
-  gate.addEventListener('pointercancel', cancelHold);
-  gate.addEventListener('pointerleave', cancelHold);
-  gate.addEventListener('contextmenu', (e) => e.preventDefault());
+  for (const btn of [gate, autoBtn]) {
+    btn.addEventListener('pointerdown', beginHold);
+    btn.addEventListener('pointerup', cancelHold);
+    btn.addEventListener('pointercancel', cancelHold);
+    btn.addEventListener('pointerleave', cancelHold);
+    btn.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  // Held on the second button: start a session, or cancel the running one.
+  async function fireAuto() {
+    cancelAnimationFrame(holdRaf);
+    const stopping = autoRunning();
+    busy = true; autoBusy = true;
+    autoBtn.dataset.state = 'pending'; autoBtn.style.setProperty('--p', '0');
+    autoLabel.textContent = T.sending; setDetail('', '');
+    if (navigator.vibrate) navigator.vibrate(30);
+
+    let data = null, status = 0;
+    try {
+      const r = await fetch('/api/gate/auto', { method: stopping ? 'DELETE' : 'POST', cache: 'no-store' });
+      status = r.status; data = await r.json().catch(() => null);
+    } catch (_) {}
+    busy = false; autoBusy = false;
+
+    if (data && data.ok) {
+      auto = data.auto;
+      if (navigator.vibrate) navigator.vibrate([40, 60, 40]);
+    } else {
+      const reason = data && data.reason;
+      const why = reason === 'cooldown' ? T.waitMoment
+        : reason === 'rate_limited' ? T.tooMany
+        : reason === 'device_unreachable' ? T.intercomNotAnswering
+        : reason === 'device_error' ? (data.detail || T.intercomRefusedDetail)
+        : reason === 'state_unknown' || reason === 'unavailable' ? T.autoNeedsState
+        : reason === 'already_running' ? ''
+        : status ? T.unexpected : T.cannotReachApp;
+      setDetail(why ? 'error' : '', why);
+    }
+    renderAuto();
+    pollGateState();
+  }
 
   async function fire() {
     cancelAnimationFrame(holdRaf);
@@ -816,7 +959,9 @@
     setImmersive(landscape.matches);
     landscape.addEventListener('change', (e) => setImmersive(e.matches));
     pollStatus(); setInterval(pollStatus, 10000);
-    if (cameras.some((c) => c.gate)) { pollGateState(); setInterval(pollGateState, 3000); }
+    // Every three seconds, every second while a session counts down.
+    const gateStateLoop = () => pollGateState().finally(() => setTimeout(gateStateLoop, autoRunning() ? 1000 : 3000));
+    if (cameras.some((c) => c.gate)) gateStateLoop();
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState !== 'visible') return;
       for (const e of cells.values()) if (e.running) { e.stream.stop(); e.stream.start(); }

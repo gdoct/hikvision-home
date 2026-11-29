@@ -25,6 +25,7 @@ from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from .autoclose import AutoClose
 from .gatestate import GateState
 from .qr import QrScanner
 from .sound import CUES, Speaker, cue_seconds
@@ -105,12 +106,18 @@ qr_scanner.play_cue = speaker.cue
 # only: nothing below asks it before pulsing the relay. See app/gatestate.py.
 gate_state = GateState()
 
+# The second button: open, wait until nobody is using the gate, close again.
+# Needs the position above and Frigate's events. See app/autoclose.py.
+auto_close = AutoClose(gate_state)
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     qr_scanner.start()
     gate_state.start()
+    auto_close.start()
     yield
+    await auto_close.stop()
     await gate_state.stop()
     await qr_scanner.stop()
     await speaker.stop()
@@ -438,6 +445,7 @@ async def open_gate_for_qr(key_name: str, code: str) -> str:
             entry.update(outcome="refused", reason="rate_limited", retry_after=round(wait, 1))
             await append_gate_log(entry)
             return "rate_limited"
+        auto_close.cancel("qr code")  # someone took over; see app/autoclose.py
         started = time.monotonic()
         outcome, detail, http_status = await isapi_open_door()
         last_open_at = time.monotonic()
@@ -486,6 +494,7 @@ async def gate_open(request: Request) -> JSONResponse:
         if wait is not None:
             return refuse("rate_limited", wait)
 
+        auto_close.cancel("button")  # someone took over; see app/autoclose.py
         started = time.monotonic()
         outcome, detail, http_status = await isapi_open_door()
         latency_ms = int((time.monotonic() - started) * 1000)
@@ -505,11 +514,127 @@ async def gate_open(request: Request) -> JSONResponse:
     )
 
 
+async def pulse_for_auto_close(action: str) -> str:
+    """The closing pulse of an open-and-close session (app/autoclose.py).
+
+    Returns 'opened' when the relay was pulsed — the same word as everywhere
+    else, since a pulse is all the intercom knows. Anything else means no
+    pulse was sent or the device refused it.
+    """
+    global last_open_at
+
+    async with gate_lock:
+        # A pulse closes the gate only if it is open. Checked here, under the
+        # lock, so nothing can have moved it since.
+        if gate_state.status()["state"] != "open":
+            return "not_open"
+        now = time.monotonic()
+        if last_open_at and GATE_COOLDOWN_SECONDS - (now - last_open_at) > 0:
+            return "cooldown"
+        if global_limiter.check("*", now) is not None:
+            return "rate_limited"
+        outcome, detail, http_status = await isapi_open_door()
+        last_open_at = time.monotonic()
+        latency_ms = int((last_open_at - now) * 1000)
+
+    await append_gate_log({
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "ip": "auto", "forwarded_for": None,
+        "user_agent": "open and close again", "action": action,
+        "outcome": outcome, "detail": detail, "device_http_status": http_status, "latency_ms": latency_ms,
+    })
+    return outcome
+
+
+auto_close.pulse = pulse_for_auto_close
+auto_close.log_entry = append_gate_log
+
+
+@app.post("/api/gate/auto")
+async def gate_auto_start(request: Request) -> JSONResponse:
+    """Open the gate and close it again once nobody is using it.
+
+    With the gate closed this pulses the relay like /api/gate/open does, under
+    the same lock, cooldown and rate limits. With the gate already open it
+    pulses nothing — that would close it — and only starts watching.
+    """
+    global last_open_at
+
+    ip, forwarded = client_ip(request)
+    entry: dict[str, Any] = {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "ip": ip,
+        "forwarded_for": forwarded,
+        "user_agent": request.headers.get("user-agent", "")[:200],
+        "action": "auto_open",
+    }
+
+    def refuse(reason: str, retry_after: float = 0.0, status: int = 429) -> JSONResponse:
+        entry.update(outcome="refused", reason=reason, retry_after=round(retry_after, 1))
+        asyncio.create_task(append_gate_log(entry))
+        headers = {"Retry-After": str(max(1, int(retry_after + 0.999)))} if status == 429 else None
+        return JSONResponse(
+            {"ok": False, "outcome": "refused", "reason": reason, "retry_after": round(retry_after, 1)},
+            status_code=status, headers=headers,
+        )
+
+    async with gate_lock:
+        now = time.monotonic()
+        if not auto_close.status()["available"]:
+            return refuse("unavailable", status=409)
+        if auto_close.running:
+            return refuse("already_running", status=409)
+        state = gate_state.status()["state"]
+        if state not in ("open", "closed"):
+            # Without the position there is no telling when, or whether, a
+            # second pulse would close the gate.
+            return refuse("state_unknown", status=409)
+        wait = per_ip_limiter.check(ip, now)
+        if wait is not None:
+            return refuse("rate_limited", wait)
+
+        if state == "open":
+            auto_close.begin(pulsed=False)
+            entry.update(action="auto_watch", outcome="watching")
+            outcome = "watching"
+        else:
+            remaining = GATE_COOLDOWN_SECONDS - (now - last_open_at)
+            if last_open_at and remaining > 0:
+                return refuse("cooldown", remaining)
+            wait = global_limiter.check("*", now)
+            if wait is not None:
+                return refuse("rate_limited", wait)
+            outcome, detail, http_status = await isapi_open_door()
+            last_open_at = time.monotonic()
+            entry.update(outcome=outcome, detail=detail, device_http_status=http_status,
+                         latency_ms=int((last_open_at - now) * 1000))
+            if outcome == "opened":
+                auto_close.begin(pulsed=True)
+
+    await append_gate_log(entry)
+    if outcome in ("opened", "watching"):
+        return JSONResponse({"ok": True, "outcome": outcome, "cooldown": GATE_COOLDOWN_SECONDS,
+                             "auto": auto_close.status()})
+    return JSONResponse(
+        {"ok": False, "outcome": "failed", "reason": outcome, "detail": entry.get("detail"),
+         "cooldown": GATE_COOLDOWN_SECONDS},
+        status_code=503 if outcome == "device_unreachable" else 502,
+    )
+
+
+@app.delete("/api/gate/auto")
+async def gate_auto_cancel() -> JSONResponse:
+    """Stop watching. Pulses nothing: the gate stays where it is."""
+    async with gate_lock:  # never in the middle of a pulse
+        cancelled = auto_close.cancel("page")
+    return JSONResponse({"ok": True, "cancelled": cancelled, "auto": auto_close.status()})
+
+
 @app.get("/api/gate/state")
 async def gate_state_status() -> dict[str, Any]:
     """Open, closed or unknown — a camera's opinion, not a sensor reading.
-    See app/gatestate.py for when it is unknown and why."""
-    return gate_state.status()
+    See app/gatestate.py for when it is unknown and why. `auto` is the
+    open-and-close session, if one is running (app/autoclose.py)."""
+    return {**gate_state.status(), "auto": auto_close.status()}
 
 
 @app.get("/api/gate/log")
