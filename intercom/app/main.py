@@ -9,6 +9,7 @@ to the intercom (ISAPI) and to go2rtc (the stream).
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
 import os
@@ -151,17 +152,72 @@ STATIC_DIR = Path(__file__).parent / "static"
 # Helpers
 # --------------------------------------------------------------------------- #
 
-def client_ip(request: Request) -> tuple[str, str | None]:
-    """Return (effective ip, raw forwarded-for header).
+def _parse_trusted_proxies(value: str) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    nets = []
+    for item in value.replace(" ", ",").split(","):
+        if not item:
+            continue
+        try:
+            nets.append(ipaddress.ip_network(item, strict=False))
+        except ValueError:
+            raise RuntimeError(f"TRUSTED_PROXIES: {item!r} is not an address or a network") from None
+    return nets
 
-    NPM sets X-Forwarded-For / X-Real-IP. uvicorn is started with
-    --proxy-headers so request.client already reflects X-Forwarded-For when
-    present; the raw header is logged too so nothing is lost if that changes.
+
+# Proxies whose X-Forwarded-For / X-Real-IP the app believes. Anything else
+# can put any address in those headers, and the per-device rate limit and the
+# gate log both key on the result. Empty = believe no one: every request is
+# the TCP peer, which behind a proxy means the proxy.
+TRUSTED_PROXIES = _parse_trusted_proxies(os.environ.get("TRUSTED_PROXIES") or "")
+if TRUSTED_PROXIES:
+    log.info("trusting forwarded headers from %s", ", ".join(map(str, TRUSTED_PROXIES)))
+
+
+def _trusted(addr: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return False
+    return any(ip in net for net in TRUSTED_PROXIES)
+
+
+_untrusted_forwarders_warned: set[str] = set()
+
+
+def client_ip(request: Request) -> tuple[str, str, str | None]:
+    """Return (effective ip, TCP peer, raw X-Forwarded-For) for a request.
+
+    uvicorn runs with --no-proxy-headers, so request.client is the real TCP
+    peer. Only when that peer is in TRUSTED_PROXIES are the forwarded headers
+    read: X-Forwarded-For from the right, skipping trusted hops, so the first
+    address no trusted proxy vouches for wins; entries to its left were
+    written by the client and are ignored. The raw header goes in the log as
+    a claim, never as the address.
     """
     peer = request.client.host if request.client else "?"
     forwarded = request.headers.get("x-forwarded-for")
-    real = request.headers.get("x-real-ip")
-    return (real or peer), forwarded
+    if not _trusted(peer):
+        if (forwarded or request.headers.get("x-real-ip")) and peer not in _untrusted_forwarders_warned:
+            _untrusted_forwarders_warned.add(peer)
+            log.warning("ignoring forwarded headers from %s: not in TRUSTED_PROXIES "
+                        "(set it if that is your reverse proxy)", peer)
+        return peer, peer, forwarded
+
+    hops = [h.strip() for h in (forwarded or "").split(",") if h.strip()]
+    if not hops:
+        # A proxy that sends only X-Real-IP.
+        hops = [(request.headers.get("x-real-ip") or "").strip()]
+    client = peer
+    for hop in reversed(hops):
+        try:
+            client = str(ipaddress.ip_address(hop))
+        except ValueError:
+            # Garbled, so nothing to its left can be believed either: stop at
+            # the last hop a trusted proxy reported.
+            break
+        if not _trusted(client):
+            break
+    return client, peer, forwarded
 
 
 class SlidingWindow:
@@ -483,13 +539,15 @@ qr_scanner.open_gate = open_gate_for_qr
 async def gate_open(request: Request) -> JSONResponse:
     global last_open_at
 
-    ip, forwarded = client_ip(request)
+    ip, peer, forwarded = client_ip(request)
     user_agent = request.headers.get("user-agent", "")
     now = time.monotonic()
     entry: dict[str, Any] = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "ip": ip,
-        "forwarded_for": forwarded,
+        "peer": peer,
+        # As sent, unverified: only "ip" is what the limits went by.
+        "forwarded_for": forwarded[:200] if forwarded else None,
         "user_agent": user_agent[:200],
     }
 
@@ -584,7 +642,7 @@ async def sound_test(request: Request) -> JSONResponse:
     cue = (request.query_params.get("cue") or "success").strip()
     if cue not in CUES:
         return JSONResponse({"ok": False, "error": f"unknown cue (have: {', '.join(CUES)})"}, status_code=404)
-    ip, _ = client_ip(request)
+    ip, _, _ = client_ip(request)
     wait = per_ip_limiter.check(f"sound:{ip}", time.monotonic())
     if wait is not None:
         return JSONResponse(

@@ -73,9 +73,11 @@ compromised device on your network should not be enough to mint a key.
   clears the lock.
 - No per-person identity anywhere: the gate log answers "which device and
   which code", never "which person".
-- The apps trust `X-Forwarded-For` from the proxy in front of them. That is
-  fine behind your own proxy and wrong if anything else can reach the port
-  directly.
+- Both apps believe `X-Forwarded-For` / `X-Real-IP` only from the addresses
+  in `TRUSTED_PROXIES`, so a client cannot pick its own address for the
+  per-device rate limit, the gate log or the login count. Leave your proxy
+  out of that list and every device behind it shares one address: safe, but
+  one device's limit is everyone's.
 - No CSRF token on `POST /api/gate/open`. It is same-origin and
   unauthenticated by design; a LAN-only access list is what stands in the way.
 
