@@ -15,4 +15,4 @@ RUN mkdir -p /data
 VOLUME ["/data"]
 
 EXPOSE 8099
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8099", "--proxy-headers", "--forwarded-allow-ips", "*"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8099", "--no-proxy-headers"]

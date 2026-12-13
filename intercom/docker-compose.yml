@@ -71,6 +71,9 @@ services:
       INTERCOM_DOOR_ID: ${INTERCOM_DOOR_ID:-1}
       RTSP_PATH: ${RTSP_PATH:-/Streaming/Channels/101}
       GATE_COOLDOWN_SECONDS: ${GATE_COOLDOWN_SECONDS:-5}
+      # Reverse proxies whose X-Forwarded-For is believed (addresses or CIDRs,
+      # comma-separated). Empty = none: every request is its TCP peer.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       GO2RTC_URL: http://${GO2RTC_BIND:-172.30.9.1}:1984
       GATE_LOG_PATH: /data/gate.log
       # Shown in the browser tab and on the phone's home screen.

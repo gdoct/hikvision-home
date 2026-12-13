@@ -130,7 +130,9 @@ signs every open session out.
 - **One account.** There is no per-person login. Failed logins are
   throttled: 5 per address and 20 in total per 15 minutes, then the login
   is locked (the right password too) until the window passes or the
-  container restarts. Tune with `GATEKEYS_LOGIN_MAX_FAILS_PER_IP`,
+  container restarts. "Address" is the one in `X-Forwarded-For` only for
+  requests from a proxy listed in `TRUSTED_PROXIES`; otherwise it is the
+  connecting address, and behind an unlisted proxy every login shares it. Tune with `GATEKEYS_LOGIN_MAX_FAILS_PER_IP`,
   `GATEKEYS_LOGIN_MAX_FAILS_TOTAL` and `GATEKEYS_LOGIN_WINDOW_SECONDS`.
 - **No notification** when a code opens the gate. If you run Frigate and Home
   Assistant they already notify about a person at the gate; the intercom app's
