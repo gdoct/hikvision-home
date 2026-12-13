@@ -80,7 +80,7 @@ curl -s http://localhost:8099/api/health
 | `GET` | `/api/gate/log?limit=50` | newest attempts first |
 | `GET` | `/api/gate/state` | `state` (`open` / `closed` / `unknown`), `since`, and `reason` when unknown |
 | `GET` | `/api/qr/status` | `mqtt_connected`, `scanning`, `persons_at_gate`, `frames_scanned` |
-| `GET` | `/api/qr/log?limit=50` | decoded QR codes, newest first |
+| `GET` | `/api/qr/log?limit=50` | decoded QR codes, newest first; gate codes masked (`GK-…RT (17 chars)`), test-sheet codes whole |
 | `GET` | `/api/sound/status` | feedback tones: enabled, volume, cue lengths, last played |
 | `POST` | `/api/sound/test?cue=success` | play a cue now (`success` / `error`), to judge them from the gate |
 

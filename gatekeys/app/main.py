@@ -20,6 +20,7 @@ Two audiences, two kinds of authentication:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -27,6 +28,7 @@ import logging
 import os
 import secrets
 import time
+from collections import deque
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -54,6 +56,15 @@ SECRET_KEY = _env("GATEKEYS_SECRET_KEY")          # signs the session cookie
 VERIFY_TOKEN = _env("GATEKEYS_VERIFY_TOKEN")      # what intercom-app presents
 DB_PATH = Path(os.environ.get("GATEKEYS_DB") or "/data/gatekeys.db")
 SESSION_HOURS = float(os.environ.get("GATEKEYS_SESSION_HOURS") or 12)
+# Login throttling. A login hands out every gate code, so guessing must be
+# slow. Failures are counted per client address and in total: the address
+# comes from X-Real-IP, which anything reaching the port directly can forge,
+# so the total is what actually caps guessing. A locked login refuses the
+# right password too — otherwise the lock would still answer "yes".
+LOGIN_WINDOW_SECONDS = float(os.environ.get("GATEKEYS_LOGIN_WINDOW_SECONDS") or 900)
+LOGIN_MAX_FAILS_PER_IP = int(os.environ.get("GATEKEYS_LOGIN_MAX_FAILS_PER_IP") or 5)
+LOGIN_MAX_FAILS_TOTAL = int(os.environ.get("GATEKEYS_LOGIN_MAX_FAILS_TOTAL") or 20)
+LOGIN_FAIL_DELAY_SECONDS = 1.0
 COOKIE = "gatekeys_session"
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -209,17 +220,78 @@ async def health() -> dict[str, Any]:
     return {"ok": True}
 
 
+class LoginThrottle:
+    """Failed logins in a sliding window, per address and in total. In memory:
+    a restart forgets them, which costs an attacker a restart they cannot
+    cause from the LAN."""
+
+    def __init__(self) -> None:
+        self._fails: dict[str, deque[float]] = {}
+
+    def _recent(self, key: str, now: float) -> deque[float]:
+        q = self._fails.setdefault(key, deque())
+        while q and now - q[0] >= LOGIN_WINDOW_SECONDS:
+            q.popleft()
+        return q
+
+    def locked_for(self, ip: str, now: float) -> float | None:
+        """Seconds until a login from ip may be tried again, or None."""
+        waits = []
+        for key, limit in ((f"ip:{ip}", LOGIN_MAX_FAILS_PER_IP), ("*", LOGIN_MAX_FAILS_TOTAL)):
+            q = self._recent(key, now)
+            if len(q) >= limit:
+                # Locked until enough of the window's failures have aged out.
+                waits.append(q[len(q) - limit] + LOGIN_WINDOW_SECONDS - now)
+        return max(waits) if waits else None
+
+    def failed(self, ip: str, now: float) -> None:
+        self._recent(f"ip:{ip}", now).append(now)
+        self._recent("*", now).append(now)
+        # Forget addresses with nothing left in the window, so forged
+        # addresses cannot grow this without bound.
+        for key in [k for k, q in self._fails.items() if k != "*" and not self._recent(k, now)]:
+            del self._fails[key]
+
+    def succeeded(self, ip: str) -> None:
+        self._fails.pop(f"ip:{ip}", None)
+
+
+login_throttle = LoginThrottle()
+login_lock = asyncio.Lock()
+
+
 @app.post("/api/login")
 async def login(request: Request) -> JSONResponse:
-    body = await request.json()
+    try:
+        body = await request.json()
+    except ValueError:
+        return JSONResponse({"error": "bad request"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "bad request"}, status_code=400)
     user = str(body.get("username", ""))
     password = str(body.get("password", ""))
-    ok = hmac.compare_digest(user, ADMIN_USER) and hmac.compare_digest(password, ADMIN_PASSWORD)
     ip = request.headers.get("x-real-ip") or (request.client.host if request.client else "?")
-    log.info("login %s from %s", "ok" if ok else "REFUSED", ip)
-    if not ok:
-        # Slow down guessing; the GUI shows a generic error either way.
-        return JSONResponse({"error": "wrong username or password"}, status_code=401)
+
+    # One attempt at a time, the failure delay included: parallel requests
+    # cannot get around the delay or race past the counters.
+    async with login_lock:
+        now = time.monotonic()
+        wait = login_throttle.locked_for(ip, now)
+        if wait is not None:
+            log.warning("login LOCKED from %s (%.0fs left)", ip, wait)
+            return JSONResponse(
+                {"error": "too many failed logins; try again later", "retry_after": int(wait + 1)},
+                status_code=429, headers={"Retry-After": str(int(wait + 1))},
+            )
+        ok = hmac.compare_digest(user.encode(), ADMIN_USER.encode()) & \
+            hmac.compare_digest(password.encode(), ADMIN_PASSWORD.encode())
+        log.info("login %s from %s", "ok" if ok else "REFUSED", ip)
+        if not ok:
+            login_throttle.failed(ip, now)
+            await asyncio.sleep(LOGIN_FAIL_DELAY_SECONDS)
+            # The GUI shows a generic error either way.
+            return JSONResponse({"error": "wrong username or password"}, status_code=401)
+        login_throttle.succeeded(ip)
     expiry = time.time() + SESSION_HOURS * 3600
     response = JSONResponse({"ok": True, "user": ADMIN_USER})
     response.set_cookie(

@@ -127,8 +127,11 @@ signs every open session out.
 
 ## Not done
 
-- **One account.** There is no per-person login and no rate limit on the login
-  form; the LAN-only restriction is doing that work.
+- **One account.** There is no per-person login. Failed logins are
+  throttled: 5 per address and 20 in total per 15 minutes, then the login
+  is locked (the right password too) until the window passes or the
+  container restarts. Tune with `GATEKEYS_LOGIN_MAX_FAILS_PER_IP`,
+  `GATEKEYS_LOGIN_MAX_FAILS_TOTAL` and `GATEKEYS_LOGIN_WINDOW_SECONDS`.
 - **No notification** when a code opens the gate. If you run Frigate and Home
   Assistant they already notify about a person at the gate; the intercom app's
   `/data/gate.log` records which code opened it (`key_name`).

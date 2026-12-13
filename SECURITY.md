@@ -52,6 +52,10 @@ compromised device on your network should not be enough to mint a key.
   out stream URLs with the RTSP credentials in them.
 - Every gate attempt is logged with source IP, forwarded-for, user agent and
   outcome, durably, in a volume.
+- Gate codes are never logged or served whole. `/api/qr/log`, `/api/gate/log`
+  and `/api/qr/status` have no login, so they show a code masked
+  (`GK-…RT (17 chars)`) next to the key's name. Entries written whole by
+  older versions are masked when the app starts.
 - Server-side cooldown and rate limits (per IP and global) apply to the
   button and to codes alike, under one lock — so a person pressing the button
   while showing a code cannot pulse the relay twice.
@@ -63,7 +67,10 @@ compromised device on your network should not be enough to mint a key.
 
 ## Known limitations
 
-- One account in `gatekeys`, with no rate limit on the login form.
+- One account in `gatekeys`. Failed logins are throttled (5 per address and
+  20 in total per 15 minutes, then locked), which also means someone on the
+  LAN can lock you out of the GUI for 15 minutes. Restarting the container
+  clears the lock.
 - No per-person identity anywhere: the gate log answers "which device and
   which code", never "which person".
 - The apps trust `X-Forwarded-For` from the proxy in front of them. That is

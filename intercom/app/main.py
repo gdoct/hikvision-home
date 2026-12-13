@@ -26,7 +26,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from .gatestate import GateState
-from .qr import QrScanner
+from .qr import QR_LOG_PATH, QrScanner, mask_code, masked_qr_entry, scrub_log_file
 from .sound import CUES, Speaker, cue_seconds
 
 log = logging.getLogger("intercom")
@@ -106,8 +106,35 @@ qr_scanner.play_cue = speaker.cue
 gate_state = GateState()
 
 
+QR_CODE_UA = "qr code "  # gate.log user_agent of an opening by QR code
+
+
+def masked_gate_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    """A gate.log entry with any QR code in it masked. Versions before
+    2026-12-13 wrote the whole code into user_agent; /api/gate/log has no
+    login, so that handed out working keys. Idempotent."""
+    ua = entry.get("user_agent")
+    if entry.get("code_masked") or not isinstance(ua, str) or not ua.startswith(QR_CODE_UA):
+        return entry
+    return {**entry, "user_agent": QR_CODE_UA + mask_code(ua[len(QR_CODE_UA):]), "code_masked": True}
+
+
+def scrub_old_logs() -> None:
+    """Mask codes that older versions wrote in full. Once per start, cheap
+    when there is nothing left to do."""
+    for path, fix in ((QR_LOG_PATH, masked_qr_entry), (GATE_LOG_PATH, masked_gate_entry)):
+        try:
+            n = scrub_log_file(path, fix)
+            if n:
+                log.warning("masked gate codes in %d old entr%s of %s", n, "y" if n == 1 else "ies", path)
+        except OSError as exc:
+            # Still masked on the way out of the API; only the file keeps them.
+            log.error("could not scrub %s: %s", path, exc)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    await asyncio.to_thread(scrub_old_logs)
     qr_scanner.start()
     gate_state.start()
     yield
@@ -423,7 +450,8 @@ async def open_gate_for_qr(key_name: str, code: str) -> str:
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "ip": "qr",
         "forwarded_for": None,
-        "user_agent": f"qr code {code}",
+        "user_agent": QR_CODE_UA + mask_code(code),
+        "code_masked": True,
         "key_name": key_name,
     }
     async with gate_lock:
@@ -523,9 +551,11 @@ async def gate_log(limit: int = 50) -> JSONResponse:
             lines = deque(f, maxlen=limit)
         for line in lines:
             try:
-                entries.append(json.loads(line))
+                entry = json.loads(line)
             except ValueError:
                 continue
+            if isinstance(entry, dict):
+                entries.append(masked_gate_entry(entry))
     except FileNotFoundError:
         pass
     entries.reverse()
