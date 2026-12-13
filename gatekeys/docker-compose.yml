@@ -28,6 +28,9 @@ services:
       GATEKEYS_SECRET_KEY: ${GATEKEYS_SECRET_KEY:?set GATEKEYS_SECRET_KEY in .env}
       GATEKEYS_VERIFY_TOKEN: ${GATEKEYS_VERIFY_TOKEN:?set GATEKEYS_VERIFY_TOKEN in .env}
       GATEKEYS_SESSION_HOURS: ${GATEKEYS_SESSION_HOURS:-12}
+      # Reverse proxies whose X-Forwarded-For is believed (addresses or CIDRs,
+      # comma-separated). Empty = none: every request is its TCP peer.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       GATEKEYS_DB: /data/gatekeys.db
       TZ: ${TZ:-UTC}
     volumes:

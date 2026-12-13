@@ -168,7 +168,10 @@ async function doLogin(e) {
       username: document.getElementById("u").value, password: document.getElementById("p").value }) });
     document.getElementById("p").value = "";
     show("app"); refresh();
-  } catch (ex) { err.textContent = "Wrong username or password."; }
+  } catch (ex) {
+    err.textContent = ex.message.startsWith("too many")
+      ? "Too many failed logins. Try again in a while." : "Wrong username or password.";
+  }
 }
 async function doLogout() { await api("/api/logout", { method: "POST" }); show("login"); }
 

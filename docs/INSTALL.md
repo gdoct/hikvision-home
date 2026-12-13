@@ -158,8 +158,12 @@ What you want, whichever proxy you use:
   publicly).
 - **WebSocket upgrades enabled** — the video will not play without them.
 - An **access list allowing only your LAN**, denying everything else.
-- `X-Forwarded-For` / `X-Real-IP` passed through, so the gate log records the
-  device that pressed rather than the proxy.
+- `X-Forwarded-For` / `X-Real-IP` passed through, **and the proxy's address
+  in `TRUSTED_PROXIES`** in `intercom/.env` and `gatekeys/.env`, so the gate
+  log, the per-device rate limit and the login count see the device rather
+  than the proxy. The apps ignore those headers from anything not listed, and
+  log `ignoring forwarded headers from <addr>` once per address, which is the
+  value to put there.
 - **No public DNS record, and no port forward.**
 
 ### nginx-proxy-manager

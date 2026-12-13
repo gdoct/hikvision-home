@@ -31,7 +31,10 @@ Either way the person at the gate hears the verdict: a rising chime for a code
 gatekeys accepted, a low double beep for one it refused. app/sound.py plays
 those on the intercom's own speaker.
 
-Decoded codes are written as JSON lines to QR_LOG_PATH and to stdout.
+Decoded codes are written as JSON lines to QR_LOG_PATH and to stdout, masked:
+a gate code is a key, and the log is readable by anything on the LAN
+(/api/qr/log has no login, like the rest of this app). Only the test sheet's
+GATE-TEST-... codes are kept whole. See mask_code().
 """
 
 from __future__ import annotations
@@ -41,8 +44,10 @@ import io
 import json
 import logging
 import os
+import tempfile
 import time
 from collections import deque
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -89,6 +94,72 @@ GATEKEYS_TIMEOUT = float(os.environ.get("GATEKEYS_TIMEOUT") or 3)
 # be looked at instead of guessed about. 0 disables it.
 QR_DEBUG_FRAMES = int(os.environ.get("QR_DEBUG_FRAMES") or 0)
 QR_DEBUG_DIR = Path(os.environ.get("QR_DEBUG_DIR") or "/data/qr-frames")
+
+
+# --------------------------------------------------------------------------- #
+# Masking. A decoded gate code is the key itself: whoever reads it can print
+# it and use it from the street, within its schedule and use limit. It is
+# therefore never written whole to a log, to stdout or to an API answer. The
+# key's name (from gatekeys) says which key it was; the masked form only tells
+# two unknown codes apart.
+# --------------------------------------------------------------------------- #
+
+TEST_CODE_PREFIX = "GATE-TEST-"  # tools/make_test_qr.py; opens nothing
+
+
+def mask_code(text: str) -> str:
+    """'GK-7QXM-2B9F-K4RT' -> 'GK-…RT (17 chars)'. The test sheet's codes are
+    returned whole: reading their size off the log is what they are for."""
+    if text.startswith(TEST_CODE_PREFIX):
+        return text
+    if len(text) < 8:
+        return f"… ({len(text)} chars)"
+    return f"{text[:3]}…{text[-2:]} ({len(text)} chars)"
+
+
+def masked_qr_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    """A qr.log entry with its code masked. Idempotent: entries written by a
+    version that stored the whole code are masked on the way out too."""
+    if entry.get("text_masked") or not isinstance(entry.get("text"), str):
+        return entry
+    return {**entry, "text": mask_code(entry["text"]), "text_masked": True}
+
+
+def scrub_log_file(path: Path, fix: Callable[[dict[str, Any]], dict[str, Any]]) -> int:
+    """Rewrite a JSON-lines log with fix() applied to every entry; return how
+    many entries changed. Atomic (temp file + rename), so a crash halfway
+    leaves the old file rather than half of one. Lines that are not JSON are
+    kept as they are. Used once at startup to mask codes that older versions
+    wrote in full."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    except FileNotFoundError:
+        return 0
+    changed = 0
+    out: list[str] = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            out.append(line)
+            continue
+        fixed = fix(entry) if isinstance(entry, dict) else entry
+        if fixed is not entry:
+            changed += 1
+            out.append(json.dumps(fixed, ensure_ascii=False) + "\n")
+        else:
+            out.append(line)
+    if changed:
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.writelines(out)
+            os.chmod(tmp, path.stat().st_mode & 0o777)
+            os.replace(tmp, path)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+    return changed
 
 ENABLED = bool(MQTT_HOST and MQTT_USER)
 
@@ -350,7 +421,7 @@ class QrScanner:
             else:
                 action = "not opened (QR_ACTION=log)"
 
-        self.last_verdict = f"{verdict.get('name') or text}: " \
+        self.last_verdict = f"{verdict.get('name') or mask_code(text)}: " \
                             f"{'valid' if verdict.get('valid') else verdict.get('reason')}"
         await self._log_code(text, fmt, verdict, action)
 
@@ -359,7 +430,8 @@ class QrScanner:
             "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "camera": QR_FRIGATE_CAMERA,
             "format": fmt,
-            "text": text,
+            "text": mask_code(text),
+            "text_masked": True,
             "frigate_events": sorted(self._persons),
             "valid": bool(verdict.get("valid")),
             "key_name": verdict.get("name"),
@@ -383,9 +455,11 @@ class QrScanner:
             with QR_LOG_PATH.open("r", encoding="utf-8") as f:
                 for line in deque(f, maxlen=limit):
                     try:
-                        entries.append(json.loads(line))
+                        entry = json.loads(line)
                     except ValueError:
                         continue
+                    if isinstance(entry, dict):
+                        entries.append(masked_qr_entry(entry))
         except FileNotFoundError:
             pass
         entries.reverse()

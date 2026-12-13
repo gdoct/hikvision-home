@@ -148,7 +148,7 @@ frigate ──frigate/events──▶ mosquitto ──▶ intercom-app ──MJP
 | Where | What | Why it is there |
 | --- | --- | --- |
 | `intercom_intercom-data:/data/gate.log` | every gate attempt, JSON lines | the only audit trail an unauthenticated page can have |
-| `intercom_intercom-data:/data/qr.log` | every decoded code and its verdict | why a code did not work |
+| `intercom_intercom-data:/data/qr.log` | every decoded code (masked) and its verdict | why a code did not work |
 | `gatekeys_gatekeys-data:/data/gatekeys.db` | keys, windows, events | SQLite, one file, no ORM |
 
 `gatekeys` stores codes in **plain text**, because the GUI has to re-print a
