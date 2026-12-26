@@ -645,11 +645,13 @@ async def gate_auto_start(request: Request) -> JSONResponse:
     """
     global last_open_at
 
-    ip, forwarded = client_ip(request)
+    ip, peer, forwarded = client_ip(request)
     entry: dict[str, Any] = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "ip": ip,
-        "forwarded_for": forwarded,
+        "peer": peer,
+        # As sent, unverified: only "ip" is what the limits went by.
+        "forwarded_for": forwarded[:200] if forwarded else None,
         "user_agent": request.headers.get("user-agent", "")[:200],
         "action": "auto_open",
     }
